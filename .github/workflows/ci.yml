@@ -91,7 +91,7 @@ jobs:
       #   - "Setup Node.js" apparait avec la version installee
       #   - Si le cache est utilise, vous verrez "Cache hit" dans les logs
       - name: "Configurer Node.js"
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           # Active la mise en cache automatique du dossier npm
@@ -152,7 +152,7 @@ jobs:
 
       # Configurer la version de Node specifiee par la matrice
       - name: "Configurer Node.js ${{ matrix.node-version }}"
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
@@ -248,7 +248,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: "Configurer Node.js"
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
