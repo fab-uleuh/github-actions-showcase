@@ -206,7 +206,7 @@ jobs:
       #   - Un score global et des scores par categorie
       #   - Les resultats SARIF sont visibles dans Security > Code scanning
       - name: "Executer l'analyse OSSF Scorecard"
-        uses: ossf/scorecard-action@v2.4.0
+        uses: ossf/scorecard-action@v2.4.3
         with:
           results_file: results.sarif
           results_format: sarif
