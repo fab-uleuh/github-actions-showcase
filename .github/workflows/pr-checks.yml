@@ -230,7 +230,7 @@ jobs:
       #   - Le commentaire est mis a jour automatiquement a chaque push
       #   - Il contient un tableau avec le statut de chaque verification
       - name: "Poster le commentaire recapitulatif"
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@v3
         with:
           # En-tete unique pour identifier ce commentaire (permet la mise a jour)
           header: ci-report
