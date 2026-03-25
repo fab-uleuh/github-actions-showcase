@@ -97,7 +97,7 @@ jobs:
       # CE QUE VOUS VERREZ DANS L'UI:
       #   - La version de Node installee correspond a l'input
       - name: "Configurer Node.js ${{ inputs.node-version }}"
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node-version }}
           cache: 'npm'
