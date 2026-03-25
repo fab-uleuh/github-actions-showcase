@@ -146,7 +146,7 @@ jobs:
       #   - Si un fichier .md est modifie -> label "documentation"
       #   - etc.
       - name: "Appliquer les labels automatiquement"
-        uses: actions/labeler@v5
+        uses: actions/labeler@v6
         with:
           # Fichier de configuration des regles de labelling
           configuration-path: .github/labeler.yml
