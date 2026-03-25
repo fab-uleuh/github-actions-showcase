@@ -1,0 +1,114 @@
+# =============================================================================
+# ACTION COMPOSITE: Setup et Build
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Cette action apparait comme une SEULE etape dans le workflow appelant
+#   - En cliquant dessus, les sous-etapes sont depliables
+#   - Le temps d'execution de chaque sous-etape est visible
+#   - L'output "build-time" est accessible par le workflow appelant
+#
+# BUT PEDAGOGIQUE:
+#   Montrer comment creer une action composite locale qui:
+#   - Regroupe plusieurs etapes en une seule action reutilisable
+#   - Accepte des inputs et produit des outputs
+#   - Peut etre utilisee dans n'importe quel workflow du meme repo
+#
+# UTILISATION:
+#   steps:
+#     - uses: ./.github/actions/setup-and-build
+#       with:
+#         node-version: '22'
+# =============================================================================
+
+# Nom et description de l'action
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le nom apparait dans la liste des etapes du workflow
+#   - La description est visible dans les logs detailles
+name: "Setup et Build"
+description: "Configure Node.js, installe les dependances et compile le projet TypeScript"
+
+# -----------------------------------------------
+# INPUTS DE L'ACTION
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Les inputs sont passes via le mot-cle "with:" dans le workflow
+inputs:
+  node-version:
+    description: "Version de Node.js a installer"
+    required: false
+    # Valeur par defaut si non specifie
+    default: '22'
+
+# -----------------------------------------------
+# OUTPUTS DE L'ACTION
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Les outputs sont accessibles via steps.<id>.outputs.<name>
+outputs:
+  build-time:
+    description: "Temps de build en secondes"
+    value: ${{ steps.build.outputs.duration }}
+
+# -----------------------------------------------
+# ETAPES DE L'ACTION COMPOSITE
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Chaque etape "run" apparait comme une sous-etape depliable
+#   - Les etapes "uses" (comme setup-node) sont egalement visibles
+runs:
+  using: "composite"
+  steps:
+    # Etape 1: Configurer Node.js
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - "Setup Node.js" avec la version specifiee
+    #   - Indicateur de cache (hit ou miss)
+    - name: "Configurer Node.js ${{ inputs.node-version }}"
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: 'npm'
+
+    # Etape 2: Installer les dependances
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - La sortie de npm ci avec les packages installes
+    - name: "Installer les dependances"
+      shell: bash
+      run: |
+        echo "Installation des dependances avec npm ci..."
+        npm ci
+        echo "Dependances installees avec succes."
+
+    # Etape 3: Compiler le projet et mesurer le temps
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - La sortie du compilateur TypeScript
+    #   - Le temps de compilation est capture comme output
+    - name: "Compiler le projet TypeScript"
+      id: build
+      shell: bash
+      run: |
+        echo "Demarrage de la compilation TypeScript..."
+        START=$(date +%s)
+        npm run build
+        END=$(date +%s)
+        DURATION=$((END - START))
+        echo "duration=${DURATION}" >> $GITHUB_OUTPUT
+        echo "Compilation terminee en ${DURATION} seconde(s)."
+
+    # Etape 4: Verifier le resultat de la compilation
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Liste des fichiers generes dans dist/
+    - name: "Verifier le resultat du build"
+      shell: bash
+      run: |
+        echo "::group::Fichiers generes"
+        if [ -d "dist" ]; then
+          echo "Contenu du dossier dist/:"
+          find dist -type f | sort
+          echo ""
+          echo "Nombre de fichiers: $(find dist -type f | wc -l)"
+          echo "Taille totale: $(du -sh dist | cut -f1)"
+        else
+          echo "::warning::Le dossier dist/ n'existe pas. La compilation a peut-etre echoue."
+        fi
+        echo "::endgroup::"

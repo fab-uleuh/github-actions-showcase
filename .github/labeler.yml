@@ -1,0 +1,72 @@
+# =============================================================================
+# CONFIGURATION: Auto-labelling des Pull Requests
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Les labels sont ajoutes automatiquement aux PRs
+#   - Chaque regle associe un label a un pattern de fichiers
+#   - Les labels aident a trier et filtrer les PRs
+#
+# UTILISE PAR: .github/workflows/pr-checks.yml (job auto-label)
+# =============================================================================
+
+# Label "documentation" - pour les fichiers de documentation
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le label "documentation" est ajoute si un fichier .md est modifie
+documentation:
+  - changed-files:
+    - any-glob-to-any-file:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+
+# Label "source" - pour le code source de l'application
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le label "source" est ajoute si un fichier dans src/ est modifie
+source:
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'src/**/*.ts'
+      - 'src/**/*.js'
+
+# Label "tests" - pour les fichiers de tests
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le label "tests" est ajoute si un fichier de test est modifie
+tests:
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'tests/**'
+      - 'jest.config.ts'
+
+# Label "dependencies" - pour les changements de dependances
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le label "dependencies" est ajoute si package.json ou le lockfile change
+dependencies:
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'package.json'
+      - 'package-lock.json'
+
+# Label "workflows" - pour les fichiers de CI/CD
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le label "workflows" est ajoute si un workflow ou une action est modifie
+workflows:
+  - changed-files:
+    - any-glob-to-any-file:
+      - '.github/**'
+
+# Label "docker" - pour les fichiers Docker
+docker:
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - '.dockerignore'
+
+# Label "config" - pour les fichiers de configuration
+config:
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'tsconfig.json'
+      - '.eslintrc.json'
+      - '.prettierrc'

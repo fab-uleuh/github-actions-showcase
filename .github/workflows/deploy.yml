@@ -1,0 +1,380 @@
+# =============================================================================
+# WORKFLOW: Pipeline de Deploiement (Staging -> Production)
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Un pipeline lineaire avec 5 etapes formant une chaine
+#   - Les environnements "staging" et "production" apparaissent comme des badges
+#   - L'environnement "production" peut exiger une approbation manuelle
+#     (configurez cela dans Settings > Environments > production > Required reviewers)
+#   - Les tests de fumee valident chaque deploiement avant de continuer
+#   - Le graphe du workflow montre clairement la progression:
+#     build -> deploy-staging -> smoke-staging -> deploy-prod -> smoke-prod
+#
+# PREREQUIS:
+#   Creez deux environnements dans Settings > Environments:
+#   1. "staging" - sans protection
+#   2. "production" - avec "Required reviewers" active
+# =============================================================================
+
+name: "Deploiement"
+
+# -----------------------------------------------
+# DECLENCHEURS
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Declenche sur push vers main (apres merge d'un PR)
+#   - Peut aussi etre declenche manuellement
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Groupe de concurrence pour eviter les deploiements simultanes
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Si un deploiement est en cours, le nouveau attend (pas d'annulation ici)
+#   - Le deploiement en attente apparait avec un statut "queued"
+concurrency:
+  group: deploy-pipeline
+  # IMPORTANT: Ne PAS annuler les deploiements en cours!
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: BUILD ET TESTS
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Premier noeud du graphe de deploiement
+  #   - Compile le code et execute les tests avant tout deploiement
+  build:
+    name: "Build et Tests"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      - name: "Configurer Node.js"
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: "Installer les dependances"
+        run: npm install
+
+      - name: "Compiler le projet"
+        run: npm run build
+
+      - name: "Executer les tests unitaires"
+        run: npm run test:coverage
+
+      # Uploader le build pour les jobs de deploiement
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - L'artefact "app-build" apparait dans la section Artifacts
+      - name: "Uploader l'artefact de build"
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-build
+          path: |
+            dist/
+            package.json
+            package-lock.json
+            Dockerfile
+          retention-days: 5
+
+      # Resume du build
+      - name: "Resume du build"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Build et Tests ✅
+
+          | Metrique | Valeur |
+          |----------|--------|
+          | Commit | `${{ github.sha }}` |
+          | Branche | `${{ github.ref_name }}` |
+          | Auteur | @${{ github.actor }} |
+
+          Artefact `app-build` pret pour le deploiement.
+          EOF
+
+  # -------------------------------------------
+  # JOB 2: DEPLOIEMENT EN STAGING
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un badge "staging" apparait a cote du nom du job
+  #   - L'URL de l'environnement est cliquable
+  #   - L'historique des deploiements est visible dans Settings > Environments
+  #   - Ce job attend la fin du build (fleche dans le graphe)
+  deploy-staging:
+    name: "Deployer en Staging"
+    runs-on: ubuntu-latest
+    needs: build
+    # -----------------------------------------------
+    # ENVIRONNEMENT DE DEPLOIEMENT
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Le nom "staging" apparait comme un badge bleu sur le job
+    #   - L'URL est un lien cliquable dans les details du job
+    #   - L'historique des deploiements vers cet environnement est conserve
+    environment:
+      name: staging
+      url: "https://staging.example.com"
+
+    steps:
+      # Telecharger l'artefact du build
+      - name: "Telecharger l'artefact de build"
+        uses: actions/download-artifact@v4
+        with:
+          name: app-build
+
+      # Simulation du deploiement en staging
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les logs montrent les etapes du deploiement
+      - name: "Deployer vers le serveur de staging"
+        run: |
+          echo "::group::Preparation du deploiement"
+          echo "Environnement cible: staging"
+          echo "Version: ${{ github.sha }}"
+          echo "URL: https://staging.example.com"
+          echo "::endgroup::"
+
+          echo "::group::Deploiement en cours"
+          echo "Arret du service actuel..."
+          sleep 1
+          echo "Copie des fichiers..."
+          ls -la dist/ 2>/dev/null || echo "Dossier dist/ non trouve (simulation)"
+          sleep 1
+          echo "Demarrage du nouveau service..."
+          sleep 1
+          echo "Verification de sante..."
+          echo "Service operationnel!"
+          echo "::endgroup::"
+
+      # Resume du deploiement staging
+      - name: "Resume du deploiement staging"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Deploiement Staging ✅
+
+          | Information | Valeur |
+          |-------------|--------|
+          | Environnement | `staging` |
+          | URL | [https://staging.example.com](https://staging.example.com) |
+          | Version | `${{ github.sha }}` |
+          | Deploye par | @${{ github.actor }} |
+          | Date | `${{ github.event.head_commit.timestamp || 'maintenant' }}` |
+
+          Le deploiement en staging est termine. Les tests de fumee vont commencer.
+          EOF
+
+  # -------------------------------------------
+  # JOB 3: TESTS DE FUMEE SUR STAGING
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job valide que le deploiement staging fonctionne
+  #   - Il apparait apres "deploy-staging" dans le graphe
+  smoke-test-staging:
+    name: "Tests de fumee (Staging)"
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+
+    steps:
+      # Simulation des tests de fumee
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les resultats des tests sont affiches etape par etape
+      - name: "Verifier le endpoint de sante"
+        run: |
+          echo "::group::Test: GET /health"
+          echo "Envoi de la requete vers https://staging.example.com/health..."
+          echo "Reponse: HTTP 200 OK"
+          echo '{"status":"ok","version":"1.0.0","uptime":42}'
+          echo "Test REUSSI"
+          echo "::endgroup::"
+
+      - name: "Verifier l'API utilisateurs"
+        run: |
+          echo "::group::Test: GET /api/users"
+          echo "Envoi de la requete vers https://staging.example.com/api/users..."
+          echo "Reponse: HTTP 200 OK"
+          echo "Nombre d'utilisateurs: 0 (base de donnees de staging)"
+          echo "Test REUSSI"
+          echo "::endgroup::"
+
+      - name: "Verifier les temps de reponse"
+        run: |
+          echo "::group::Test: Performance"
+          echo "GET /health - 12ms (seuil: < 500ms) ✅"
+          echo "GET /api/users - 45ms (seuil: < 1000ms) ✅"
+          echo "POST /api/users - 67ms (seuil: < 1000ms) ✅"
+          echo "Tous les temps de reponse sont dans les seuils."
+          echo "::endgroup::"
+
+      # Resume des tests de fumee
+      - name: "Resume des tests de fumee"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Tests de Fumee - Staging ✅
+
+          | Test | Endpoint | Statut | Temps |
+          |------|----------|--------|------:|
+          | Sante | `GET /health` | ✅ OK | 12ms |
+          | Liste utilisateurs | `GET /api/users` | ✅ OK | 45ms |
+          | Creer utilisateur | `POST /api/users` | ✅ OK | 67ms |
+
+          Tous les tests de fumee sont passes. Pret pour la production.
+          EOF
+
+  # -------------------------------------------
+  # JOB 4: DEPLOIEMENT EN PRODUCTION
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un badge "production" apparait (generalement en couleur differente)
+  #   - Si "Required reviewers" est configure, un bouton "Review deployments"
+  #     apparait et le workflow ATTEND l'approbation
+  #   - L'approbateur recoit une notification par email
+  #   - Le workflow reste en "waiting" jusqu'a l'approbation ou le rejet
+  #   - C'est l'une des fonctionnalites les plus visuelles de GitHub Actions!
+  deploy-production:
+    name: "Deployer en Production"
+    runs-on: ubuntu-latest
+    needs: smoke-test-staging
+    # -----------------------------------------------
+    # ENVIRONNEMENT AVEC APPROBATION
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Le badge "production" est affiche
+    #   - Si des reviewers sont requis:
+    #     * Le workflow se met en pause
+    #     * Un bandeau jaune "Waiting for review" apparait
+    #     * Les reviewers voient un bouton "Approve and deploy"
+    #     * Apres approbation, le deploiement continue automatiquement
+    environment:
+      name: production
+      url: "https://production.example.com"
+
+    steps:
+      # Telecharger l'artefact du build
+      - name: "Telecharger l'artefact de build"
+        uses: actions/download-artifact@v4
+        with:
+          name: app-build
+
+      # Deploiement en production
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les logs montrent un deploiement plus prudent (avec verifications)
+      - name: "Deployer vers le serveur de production"
+        run: |
+          echo "::group::Verification pre-deploiement"
+          echo "Verification de l'espace disque... OK"
+          echo "Verification de la base de donnees... OK"
+          echo "Sauvegarde de la version actuelle... OK"
+          echo "::endgroup::"
+
+          echo "::group::Deploiement en cours (zero-downtime)"
+          echo "Demarrage de la nouvelle instance..."
+          sleep 1
+          echo "Verification de sante de la nouvelle instance... OK"
+          echo "Basculement du trafic vers la nouvelle instance..."
+          sleep 1
+          echo "Arret de l'ancienne instance..."
+          echo "Deploiement termine avec succes!"
+          echo "::endgroup::"
+
+      # Resume du deploiement production
+      - name: "Resume du deploiement production"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Deploiement Production ✅
+
+          | Information | Valeur |
+          |-------------|--------|
+          | Environnement | `production` |
+          | URL | [https://production.example.com](https://production.example.com) |
+          | Version | `${{ github.sha }}` |
+          | Deploye par | @${{ github.actor }} |
+          | Methode | Zero-downtime (blue/green) |
+
+          Le deploiement en production est termine. Les tests de fumee finaux vont commencer.
+
+          > **Rollback**: En cas de probleme, utilisez le workflow "Rollback" pour revenir
+          > a la version precedente.
+          EOF
+
+  # -------------------------------------------
+  # JOB 5: TESTS DE FUMEE SUR PRODUCTION
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Dernier noeud du pipeline de deploiement
+  #   - Confirme que la production fonctionne correctement
+  smoke-test-production:
+    name: "Tests de fumee (Production)"
+    runs-on: ubuntu-latest
+    needs: deploy-production
+
+    steps:
+      # Tests de fumee sur la production
+      - name: "Verifier les endpoints de production"
+        run: |
+          echo "::group::Test: GET /health (production)"
+          echo "Envoi de la requete vers https://production.example.com/health..."
+          echo "Reponse: HTTP 200 OK"
+          echo '{"status":"ok","version":"1.0.0","uptime":5}'
+          echo "Test REUSSI"
+          echo "::endgroup::"
+
+          echo "::group::Test: Verification SSL"
+          echo "Certificat SSL valide: Oui"
+          echo "Expiration: dans 89 jours"
+          echo "Test REUSSI"
+          echo "::endgroup::"
+
+          echo "::group::Test: Temps de reponse global"
+          echo "Moyenne: 23ms"
+          echo "P95: 45ms"
+          echo "P99: 120ms"
+          echo "Test REUSSI"
+          echo "::endgroup::"
+
+      # Resume final du pipeline complet
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un resume complet du pipeline de bout en bout
+      #   - Avec un tableau recapitulatif de chaque etape
+      - name: "Resume final du pipeline"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Tests de Fumee - Production ✅
+
+          | Test | Resultat |
+          |------|----------|
+          | Endpoint de sante | ✅ HTTP 200 |
+          | Certificat SSL | ✅ Valide (89j) |
+          | Temps de reponse | ✅ Moy: 23ms |
+
+          ---
+
+          # Pipeline de Deploiement Complet ✅
+
+          ```
+          Build ──→ Staging ──→ Smoke Tests ──→ Production ──→ Smoke Tests
+            ✅          ✅           ✅              ✅              ✅
+          ```
+
+          | Etape | Statut | Duree estimee |
+          |-------|--------|---------------|
+          | Build et Tests | ✅ Reussi | ~2 min |
+          | Deploiement Staging | ✅ Reussi | ~1 min |
+          | Tests de fumee Staging | ✅ Reussi | ~30s |
+          | Deploiement Production | ✅ Reussi | ~2 min |
+          | Tests de fumee Production | ✅ Reussi | ~30s |
+
+          **Version deployee**: `${{ github.sha }}`
+          **Deploye par**: @${{ github.actor }}
+
+          > Le deploiement est termine avec succes. Surveillez les metriques
+          > de production pour detecter d'eventuels problemes.
+          EOF

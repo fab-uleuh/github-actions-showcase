@@ -1,0 +1,169 @@
+# =============================================================================
+# WORKFLOW REUTILISABLE: Build Generique
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Ce workflow N'APPARAIT PAS directement dans l'onglet Actions
+#   - Il est appele par d'autres workflows via "uses: ./.github/workflows/..."
+#   - Quand il est appele, il apparait comme un "job groupe" dans le workflow appelant
+#   - Les inputs et outputs sont visibles dans les logs du job
+#
+# BUT PEDAGOGIQUE:
+#   Montrer comment creer un workflow reutilisable avec:
+#   - Des inputs types (string, boolean)
+#   - Des outputs qui passent des donnees au workflow appelant
+#   - Des secrets optionnels
+#   - Une logique conditionnelle basee sur les inputs
+#
+# UTILISATION:
+#   Depuis un autre workflow:
+#   jobs:
+#     build:
+#       uses: ./.github/workflows/reusable-build.yml
+#       with:
+#         node-version: '22'
+#         run-tests: true
+# =============================================================================
+
+name: "Build Reutilisable"
+
+# -----------------------------------------------
+# DECLENCHEUR: APPEL PAR UN AUTRE WORKFLOW
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le declencheur "workflow_call" signifie que ce workflow est une "librairie"
+#   - Il ne peut PAS etre declenche manuellement ni par un push
+#   - Il definit un contrat (inputs/outputs) pour les workflows appelants
+on:
+  workflow_call:
+    # -----------------------------------------------
+    # INPUTS DU WORKFLOW REUTILISABLE
+    # -----------------------------------------------
+    # Les workflows appelants DOIVENT fournir ces valeurs
+    inputs:
+      node-version:
+        description: "Version de Node.js a utiliser pour le build"
+        required: true
+        type: string
+
+      run-tests:
+        description: "Executer les tests apres le build?"
+        required: false
+        type: boolean
+        default: true
+
+    # -----------------------------------------------
+    # OUTPUTS DU WORKFLOW REUTILISABLE
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Les outputs sont passes au workflow appelant
+    #   - Le workflow appelant peut les utiliser dans d'autres jobs
+    outputs:
+      build-artifact-name:
+        description: "Nom de l'artefact de build genere"
+        value: ${{ jobs.build.outputs.artifact-name }}
+
+    # -----------------------------------------------
+    # SECRETS OPTIONNELS
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Les secrets ne sont jamais affiches dans les logs
+    #   - Le workflow appelant peut passer des secrets de son repository
+    secrets:
+      npm-token:
+        description: "Token NPM pour acceder aux packages prives (optionnel)"
+        required: false
+
+jobs:
+  # -------------------------------------------
+  # JOB PRINCIPAL: BUILD
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job apparait dans le workflow appelant comme un sous-job
+  #   - Tous les logs et artefacts sont accessibles normalement
+  build:
+    name: "Build (Node ${{ inputs.node-version }})"
+    runs-on: ubuntu-latest
+
+    # Definir les outputs du job pour les passer au workflow
+    outputs:
+      artifact-name: ${{ steps.set-artifact-name.outputs.name }}
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      # Configurer Node.js avec la version specifiee en input
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - La version de Node installee correspond a l'input
+      - name: "Configurer Node.js ${{ inputs.node-version }}"
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: 'npm'
+
+      # Configurer le registre NPM si un token est fourni
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Cette etape est ignoree si aucun token n'est fourni
+      - name: "Configurer le registre NPM (si token fourni)"
+        if: secrets.npm-token != ''
+        run: |
+          echo "//registry.npmjs.org/:_authToken=${{ secrets.npm-token }}" > .npmrc
+          echo "Registre NPM configure avec authentification."
+
+      - name: "Installer les dependances"
+        run: npm install
+
+      # Mesurer le temps de build
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Le temps de build est affiche dans les logs et le resume
+      - name: "Compiler le projet"
+        id: build-step
+        run: |
+          START_TIME=$(date +%s)
+          npm run build
+          END_TIME=$(date +%s)
+          BUILD_TIME=$((END_TIME - START_TIME))
+          echo "build-time=${BUILD_TIME}s" >> $GITHUB_OUTPUT
+          echo "Temps de compilation: ${BUILD_TIME} secondes"
+
+      # Executer les tests conditionnellement
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Si run-tests est false, cette etape est marquee "skipped"
+      - name: "Executer les tests unitaires"
+        if: inputs.run-tests
+        run: npm test
+
+      # Definir le nom de l'artefact (output du workflow)
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Le nom de l'artefact inclut la version de Node et le SHA du commit
+      - name: "Definir le nom de l'artefact"
+        id: set-artifact-name
+        run: |
+          ARTIFACT_NAME="build-node${{ inputs.node-version }}-${{ github.sha }}"
+          echo "name=${ARTIFACT_NAME}" >> $GITHUB_OUTPUT
+          echo "Nom de l'artefact: ${ARTIFACT_NAME}"
+
+      # Uploader l'artefact de build
+      - name: "Uploader l'artefact de build"
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.set-artifact-name.outputs.name }}
+          path: dist/
+          retention-days: 5
+
+      # Resume du build reutilisable
+      - name: "Generer le resume"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << EOF
+          ## Build Reutilisable
+
+          | Parametre | Valeur |
+          |-----------|--------|
+          | Version Node.js | \`${{ inputs.node-version }}\` |
+          | Tests executes | ${{ inputs.run-tests && 'Oui ✅' || 'Non ⏭️' }} |
+          | Temps de build | ${{ steps.build-step.outputs.build-time }} |
+          | Artefact | \`${{ steps.set-artifact-name.outputs.name }}\` |
+
+          Ce build a ete execute par le workflow reutilisable \`reusable-build.yml\`.
+          EOF

@@ -1,0 +1,351 @@
+# =============================================================================
+# WORKFLOW: Integration Continue (CI) Principal
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Ce workflow apparait dans l'onglet "Actions" comme "CI Principal"
+#   - Chaque push et PR declenche ce workflow automatiquement
+#   - La matrice cree PLUSIEURS jobs en parallele (6 combinaisons Node x OS)
+#   - Les jobs avec "needs" forment une chaine de dependances visible dans le graphe
+#   - Le badge de statut peut etre integre dans le README
+#
+# FONCTIONNALITES DEMONSTREES:
+#   - Matrice de build (Node 18/20/22 x ubuntu/macos)
+#   - Mise en cache des dependances npm
+#   - Services conteneurises (PostgreSQL pour les tests d'integration)
+#   - Artefacts (upload/download entre jobs)
+#   - Groupes de concurrence (annule les builds precedents)
+#   - Dependances entre jobs (needs)
+#   - Expressions conditionnelles
+# =============================================================================
+
+name: CI Principal
+
+# -----------------------------------------------
+# DECLENCHEURS (TRIGGERS)
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le workflow se declenche sur push ET pull_request
+#   - Dans l'onglet Actions, vous verrez le type d'evenement qui l'a declenche
+#   - Les branches filtrees limitent l'execution aux branches importantes
+on:
+  push:
+    branches: [main, develop]
+    # Ignorer les changements qui ne concernent que la documentation
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+  pull_request:
+    branches: [main, develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+
+# -----------------------------------------------
+# GROUPE DE CONCURRENCE
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Si vous poussez rapidement plusieurs commits, les builds precedents sont annules
+#   - Le build annule apparait avec un statut "cancelled" (icone grise)
+#   - Seul le dernier build de la meme branche/PR continue
+concurrency:
+  # Cle unique par branche ou PR
+  group: ci-${{ github.ref }}
+  # Annuler les executions en cours pour la meme branche/PR
+  cancel-in-progress: true
+
+# -----------------------------------------------
+# PERMISSIONS MINIMALES
+# -----------------------------------------------
+# Bonne pratique de securite: accorder uniquement les permissions necessaires
+permissions:
+  contents: read
+  checks: write
+
+# =============================================================================
+# JOBS
+# =============================================================================
+jobs:
+  # -------------------------------------------
+  # JOB 1: LINT ET VERIFICATION DU FORMAT
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job apparait comme un noeud dans le graphe du workflow
+  #   - Il s'execute en premier car aucun autre job n'en depend initialement
+  #   - Les erreurs de lint apparaitront dans les annotations du PR
+  lint:
+    name: "Lint et Format"
+    runs-on: ubuntu-latest
+
+    steps:
+      # Etape 1: Recuperer le code source
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Cette etape apparait comme "Checkout du code" dans les logs
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      # Etape 2: Configurer Node.js avec mise en cache
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - "Setup Node.js" apparait avec la version installee
+      #   - Si le cache est utilise, vous verrez "Cache hit" dans les logs
+      - name: "Configurer Node.js"
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          # Active la mise en cache automatique du dossier npm
+          cache: 'npm'
+
+      # Etape 3: Installer les dependances
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - La duree d'installation est visible (plus rapide si cache actif)
+      - name: "Installer les dependances"
+        run: npm install
+
+      # Etape 4: Verifier le linting
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - En cas d'erreur, une annotation rouge apparait dans le PR
+      #   - Le fichier et la ligne exacte sont mis en evidence
+      - name: "Verifier le linting (ESLint)"
+        run: npm run lint
+
+      # Etape 5: Verifier le formatage
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Echec si le code n'est pas formate selon Prettier
+      - name: "Verifier le formatage (Prettier)"
+        run: npm run format:check
+
+  # -------------------------------------------
+  # JOB 2: BUILD ET TESTS UNITAIRES (MATRICE)
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job se multiplie en 6 instances grace a la matrice
+  #   - Chaque combinaison apparait comme: "Build et Tests (18, ubuntu-latest)"
+  #   - Les 6 jobs s'executent EN PARALLELE
+  #   - Si un seul echoue, les autres continuent (sauf si fail-fast est true)
+  #   - Le graphe montre 6 noeuds cote a cote
+  build-and-test:
+    name: "Build et Tests (Node ${{ matrix.node-version }}, ${{ matrix.os }})"
+    runs-on: ${{ matrix.os }}
+    # Ce job attend que le lint soit termine avec succes
+    needs: lint
+
+    # -----------------------------------------------
+    # STRATEGIE DE MATRICE
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Un job separe pour chaque combinaison dans la matrice
+    #   - Les jobs de la matrice sont regroupes visuellement
+    #   - Le compteur affiche "6 jobs" dans le graphe
+    strategy:
+      # Ne PAS arreter les autres jobs si l'un echoue
+      # Utile pour voir quelles versions fonctionnent
+      fail-fast: false
+      matrix:
+        node-version: ['18', '20', '22']
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      # Configurer la version de Node specifiee par la matrice
+      - name: "Configurer Node.js ${{ matrix.node-version }}"
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+
+      - name: "Installer les dependances"
+        run: npm install
+
+      # Compiler le TypeScript
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les erreurs de compilation apparaissent dans les logs de cette etape
+      - name: "Compiler le projet (TypeScript)"
+        run: npm run build
+
+      # Executer les tests unitaires avec couverture
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Le resume des tests apparait dans les logs
+      #   - Le rapport de couverture est affiche en texte
+      - name: "Executer les tests unitaires avec couverture"
+        run: npm run test:coverage
+
+      # -----------------------------------------------
+      # UPLOAD D'ARTEFACTS
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un lien "Artifacts" apparait en bas de la page du workflow run
+      #   - Vous pouvez telecharger le rapport de couverture en un clic
+      #   - L'artefact est conserve pendant 7 jours par defaut
+      - name: "Uploader le rapport de couverture"
+        # Uploader seulement pour une combinaison (eviter les doublons)
+        if: matrix.node-version == '22' && matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          # Conserver l'artefact pendant 7 jours
+          retention-days: 7
+
+      # Uploader les fichiers compiles comme artefact
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un artefact "build-node-22-ubuntu-latest" sera disponible au telechargement
+      - name: "Uploader le build"
+        if: matrix.node-version == '22' && matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.node-version }}-${{ matrix.os }}
+          path: dist/
+          retention-days: 3
+
+  # -------------------------------------------
+  # JOB 3: TESTS D'INTEGRATION AVEC POSTGRESQL
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job a une icone de service (conteneur) a cote
+  #   - Il attend le job "build-and-test" (dependance visible dans le graphe)
+  #   - Les logs du service PostgreSQL sont accessibles separement
+  integration-tests:
+    name: "Tests d'integration (PostgreSQL)"
+    runs-on: ubuntu-latest
+    # Attend que TOUS les jobs de la matrice soient termines
+    needs: build-and-test
+
+    # -----------------------------------------------
+    # SERVICES CONTENEURISES
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Un panneau "Services" apparait dans les details du job
+    #   - Le conteneur PostgreSQL est demarre AVANT les etapes
+    #   - Les logs du conteneur sont accessibles pour le debug
+    services:
+      # Service PostgreSQL pour les tests d'integration
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: testdb
+        ports:
+          # Mapper le port 5432 du conteneur vers l'hote
+          - 5432:5432
+        # Verifier que PostgreSQL est pret avant de continuer
+        options: >-
+          --health-cmd "pg_isready -U testuser -d testdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      # Variable d'environnement pour la connexion a la base de donnees
+      DATABASE_URL: postgresql://testuser:testpass@localhost:5432/testdb
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      - name: "Configurer Node.js"
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: "Installer les dependances"
+        run: npm install
+
+      # Appliquer les migrations de base de donnees
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les commandes SQL executees sont visibles dans les logs
+      - name: "Appliquer les migrations"
+        run: |
+          # Executer le script de migration SQL
+          PGPASSWORD=testpass psql -h localhost -U testuser -d testdb -f src/db/migrations/001_create_users.sql
+
+      # Executer les tests d'integration
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les resultats des tests sont affiches dans les logs
+      #   - Les tests utilisent la vraie base de donnees PostgreSQL
+      - name: "Executer les tests d'integration"
+        run: npm run test:integration
+
+  # -------------------------------------------
+  # JOB 4: RESUME ET VERIFICATION FINALE
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job est le dernier noeud du graphe (tout converge vers lui)
+  #   - Il demontre l'utilisation du download d'artefacts
+  #   - Le Job Summary affiche un resume formate en Markdown
+  summary:
+    name: "Resume CI"
+    runs-on: ubuntu-latest
+    # Attend TOUS les jobs precedents
+    needs: [lint, build-and-test, integration-tests]
+    # S'execute meme si un job a echoue (pour avoir le resume)
+    if: always()
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      # -----------------------------------------------
+      # DOWNLOAD D'ARTEFACTS
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Cette etape telecharge l'artefact uploade par un job precedent
+      #   - Cela demontre le passage de donnees entre jobs
+      - name: "Telecharger le rapport de couverture"
+        # Seulement si le job build-and-test a reussi
+        if: needs.build-and-test.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+        continue-on-error: true
+
+      # -----------------------------------------------
+      # JOB SUMMARY (RESUME ENRICHI)
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un panneau "Summary" richement formate apparait sur la page du workflow
+      #   - Il contient un tableau Markdown, des badges et des informations utiles
+      #   - C'est l'une des fonctionnalites les plus visuelles de GitHub Actions
+      - name: "Generer le resume du CI"
+        run: |
+          # Ecrire le resume en Markdown dans le fichier special GITHUB_STEP_SUMMARY
+          cat >> $GITHUB_STEP_SUMMARY << 'SUMMARY'
+          # Resume de l'Integration Continue
+
+          ## Resultats des jobs
+
+          | Job | Statut |
+          |-----|--------|
+          | Lint et Format | ${{ needs.lint.result == 'success' && '✅ Reussi' || '❌ Echoue' }} |
+          | Build et Tests | ${{ needs.build-and-test.result == 'success' && '✅ Reussi' || '❌ Echoue' }} |
+          | Tests Integration | ${{ needs.integration-tests.result == 'success' && '✅ Reussi' || '❌ Echoue' }} |
+
+          ## Informations du build
+
+          - **Branche**: `${{ github.ref_name }}`
+          - **Commit**: `${{ github.sha }}`
+          - **Auteur**: @${{ github.actor }}
+          - **Evenement**: `${{ github.event_name }}`
+
+          ---
+          *CI genere automatiquement par GitHub Actions*
+          SUMMARY
+
+      # Verifier le statut global et echouer si necessaire
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Si un job a echoue, ce job echoue aussi (point rouge)
+      #   - Cela permet d'utiliser ce job comme "required check" dans la protection de branche
+      - name: "Verifier le statut global"
+        if: >-
+          needs.lint.result != 'success' ||
+          needs.build-and-test.result != 'success' ||
+          needs.integration-tests.result != 'success'
+        run: |
+          echo "::error::Un ou plusieurs jobs ont echoue. Consultez le resume ci-dessus."
+          exit 1

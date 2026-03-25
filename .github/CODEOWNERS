@@ -1,0 +1,33 @@
+# =============================================================================
+# CODEOWNERS - Responsables du code par repertoire
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Les reviewers sont automatiquement assignes aux PRs
+#   - Le badge "Code owner" apparait a cote du reviewer
+#   - Si la protection de branche exige l'approbation du CODEOWNER,
+#     le PR ne peut pas etre merge sans cette approbation
+#
+# SYNTAXE:
+#   pattern  @utilisateur-ou-equipe
+#
+# Remplacez @votre-utilisateur par votre nom d'utilisateur GitHub
+# =============================================================================
+
+# Regles par defaut - tout le repository
+*                       @votre-utilisateur
+
+# Workflows et configuration CI/CD
+.github/                @votre-utilisateur
+
+# Code source de l'application
+src/                    @votre-utilisateur
+
+# Tests
+tests/                  @votre-utilisateur
+
+# Configuration du projet
+package.json            @votre-utilisateur
+tsconfig.json           @votre-utilisateur
+Dockerfile              @votre-utilisateur
+docker-compose.yml      @votre-utilisateur

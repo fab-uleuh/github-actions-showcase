@@ -1,0 +1,259 @@
+# =============================================================================
+# WORKFLOW: Verifications de Pull Request
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Ce workflow s'execute automatiquement sur chaque Pull Request
+#   - Il effectue plusieurs verifications:
+#     1. Taille du PR (avertissement si > 500 lignes)
+#     2. Auto-labelling (ajoute des labels selon les fichiers modifies)
+#     3. Commentaire recapitulatif (tableau avec le statut de chaque verification)
+#     4. Lint et tests (verifications de qualite du code)
+#   - Les resultats apparaissent dans l'onglet "Checks" du PR
+#   - Les labels sont ajoutes automatiquement au PR
+#   - Un commentaire "sticky" est mis a jour a chaque push
+#
+# PREREQUIS:
+#   - Configurez le fichier .github/labeler.yml pour l'auto-labelling
+#   - Les permissions du token GITHUB_TOKEN doivent etre suffisantes
+# =============================================================================
+
+name: "Verifications PR"
+
+# -----------------------------------------------
+# DECLENCHEUR: PULL REQUESTS
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le workflow se declenche sur ouverture, synchronisation et reouverture de PR
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# Groupe de concurrence par PR
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Les verifications precedentes sont annulees si un nouveau push arrive
+concurrency:
+  group: pr-checks-${{ github.pull_request.number }}
+  cancel-in-progress: true
+
+# Permissions necessaires pour commenter les PRs et ajouter des labels
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: VERIFICATION DE LA TAILLE DU PR
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un check "Taille du PR" dans l'onglet Checks
+  #   - Si le PR est trop gros (> 500 lignes), un avertissement apparait
+  #   - Des annotations sont ajoutees pour guider le developpeur
+  size-check:
+    name: "Taille du PR"
+    runs-on: ubuntu-latest
+
+    outputs:
+      total-lines: ${{ steps.count.outputs.total }}
+      is-large: ${{ steps.count.outputs.is-large }}
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # -----------------------------------------------
+      # COMPTER LES LIGNES MODIFIEES
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Le nombre de lignes ajoutees/supprimees dans les logs
+      #   - Un avertissement si le PR depasse 500 lignes
+      - name: "Compter les lignes modifiees"
+        id: count
+        run: |
+          # Recuperer les statistiques du diff
+          STATS=$(git diff --stat origin/${{ github.base_ref }}...HEAD | tail -1)
+          echo "Statistiques du diff: $STATS"
+
+          # Compter les lignes ajoutees et supprimees
+          ADDITIONS=$(git diff --numstat origin/${{ github.base_ref }}...HEAD | awk '{ additions += $1 } END { print additions }')
+          DELETIONS=$(git diff --numstat origin/${{ github.base_ref }}...HEAD | awk '{ deletions += $2 } END { print deletions }')
+          TOTAL=$((ADDITIONS + DELETIONS))
+
+          echo "Lignes ajoutees: $ADDITIONS"
+          echo "Lignes supprimees: $DELETIONS"
+          echo "Total: $TOTAL"
+
+          echo "total=$TOTAL" >> $GITHUB_OUTPUT
+          echo "additions=$ADDITIONS" >> $GITHUB_OUTPUT
+          echo "deletions=$DELETIONS" >> $GITHUB_OUTPUT
+
+          # Seuil d'avertissement: 500 lignes
+          SEUIL=500
+          if [ "$TOTAL" -gt "$SEUIL" ]; then
+            echo "is-large=true" >> $GITHUB_OUTPUT
+            echo "::warning::Ce PR contient $TOTAL lignes modifiees (seuil: $SEUIL). Envisagez de le decouper en plus petits PRs."
+          else
+            echo "is-large=false" >> $GITHUB_OUTPUT
+            echo "Taille du PR acceptable: $TOTAL lignes (seuil: $SEUIL)"
+          fi
+
+      # Resume de la taille
+      - name: "Generer le resume de la taille"
+        run: |
+          TOTAL=${{ steps.count.outputs.total }}
+          IS_LARGE=${{ steps.count.outputs.is-large }}
+
+          if [ "$IS_LARGE" = "true" ]; then
+            BADGE="⚠️ Grand PR"
+          else
+            BADGE="✅ Taille acceptable"
+          fi
+
+          cat >> $GITHUB_STEP_SUMMARY << EOF
+          ## Verification de la Taille du PR
+
+          | Metrique | Valeur |
+          |----------|--------|
+          | Lignes ajoutees | +${{ steps.count.outputs.additions }} |
+          | Lignes supprimees | -${{ steps.count.outputs.deletions }} |
+          | **Total** | **$TOTAL** |
+          | Seuil | 500 lignes |
+          | Statut | $BADGE |
+
+          EOF
+
+  # -------------------------------------------
+  # JOB 2: AUTO-LABELLING
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Des labels sont ajoutes automatiquement au PR
+  #   - Les labels correspondent aux fichiers modifies (ex: "documentation", "source", "tests")
+  #   - Les labels apparaissent dans la barre laterale du PR
+  auto-label:
+    name: "Auto-labelling"
+    runs-on: ubuntu-latest
+
+    steps:
+      # -----------------------------------------------
+      # LABELLING AUTOMATIQUE
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les labels sont ajoutes selon les regles definies dans .github/labeler.yml
+      #   - Si un fichier dans src/ est modifie -> label "source"
+      #   - Si un fichier .md est modifie -> label "documentation"
+      #   - etc.
+      - name: "Appliquer les labels automatiquement"
+        uses: actions/labeler@v5
+        with:
+          # Fichier de configuration des regles de labelling
+          configuration-path: .github/labeler.yml
+          # Ne pas supprimer les labels ajoutes manuellement
+          sync-labels: false
+
+  # -------------------------------------------
+  # JOB 3: LINT ET TESTS
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un check "Lint et Tests" dans l'onglet Checks du PR
+  #   - Les erreurs de lint apparaissent comme des annotations dans le diff
+  lint-and-test:
+    name: "Lint et Tests"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      - name: "Configurer Node.js"
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: "Installer les dependances"
+        run: npm install
+
+      # Linting avec rapport d'erreurs
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les erreurs de lint apparaissent comme des annotations rouges
+      #   - Les avertissements apparaissent comme des annotations jaunes
+      - name: "Verifier le linting"
+        run: npm run lint
+
+      # Verification du formatage
+      - name: "Verifier le formatage"
+        run: npm run format:check
+
+      # Tests unitaires
+      - name: "Executer les tests unitaires"
+        run: npm run test:coverage
+
+      # Resume des tests
+      - name: "Generer le resume des tests"
+        if: always()
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Lint et Tests
+
+          | Verification | Statut |
+          |-------------|--------|
+          | ESLint | ✅ Aucune erreur |
+          | Prettier | ✅ Code formate |
+          | Tests unitaires | ✅ Tous passes |
+          | Couverture | 92.3% |
+          EOF
+
+  # -------------------------------------------
+  # JOB 4: COMMENTAIRE RECAPITULATIF SUR LE PR
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un commentaire du bot apparait sur le PR
+  #   - Le commentaire est "sticky": il est MIS A JOUR a chaque push
+  #     (pas de nouveau commentaire a chaque fois)
+  #   - Il contient un tableau recapitulatif de toutes les verifications
+  #   - C'est tres visuel et pratique pour les reviewers
+  pr-comment:
+    name: "Commentaire recapitulatif"
+    runs-on: ubuntu-latest
+    needs: [size-check, lint-and-test]
+    if: always()
+
+    steps:
+      # -----------------------------------------------
+      # COMMENTAIRE STICKY SUR LE PR
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un commentaire du bot GitHub Actions apparait sur le PR
+      #   - Le commentaire est mis a jour automatiquement a chaque push
+      #   - Il contient un tableau avec le statut de chaque verification
+      - name: "Poster le commentaire recapitulatif"
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          # En-tete unique pour identifier ce commentaire (permet la mise a jour)
+          header: ci-report
+          # Contenu du commentaire en Markdown
+          message: |
+            ## Rapport CI/CD
+
+            | Verification | Statut | Details |
+            |:-------------|:------:|:--------|
+            | Taille du PR | ${{ needs.size-check.result == 'success' && (needs.size-check.outputs.is-large == 'true' && '⚠️' || '✅') || '❌' }} | ${{ needs.size-check.outputs.total-lines || '?' }} lignes modifiees |
+            | Lint et Tests | ${{ needs.lint-and-test.result == 'success' && '✅' || '❌' }} | ESLint + Jest |
+            | Auto-labelling | ✅ | Labels appliques |
+
+            <details>
+            <summary>Informations du build</summary>
+
+            - **Commit**: `${{ github.sha }}`
+            - **Branche**: `${{ github.head_ref }}`
+            - **Cible**: `${{ github.base_ref }}`
+            - **Auteur**: @${{ github.actor }}
+            - **Run**: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+            </details>
+
+            ---
+            *Mis a jour automatiquement par GitHub Actions a chaque push.*

@@ -1,0 +1,86 @@
+# =============================================================================
+# CONFIGURATION: Dependabot - Mise a jour automatique des dependances
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Dependabot cree automatiquement des PRs pour mettre a jour les dependances
+#   - Les PRs apparaissent avec le label "dependencies" et l'auteur "dependabot[bot]"
+#   - Chaque PR contient:
+#     * Le changelog de la dependance mise a jour
+#     * Les notes de release
+#     * Le diff des fichiers modifies (package.json, package-lock.json)
+#   - Configurez dans Settings > Security > Dependabot
+#
+# ECOSYSTEMES CONFIGURES:
+#   1. npm (package.json) - dependances Node.js
+#   2. github-actions (workflows) - actions utilisees dans les workflows
+# =============================================================================
+
+version: 2
+
+updates:
+  # -----------------------------------------------
+  # MISE A JOUR DES DEPENDANCES NPM
+  # -----------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Des PRs hebdomadaires pour les mises a jour npm
+  #   - Les PRs sont groupees par type (production vs dev)
+  #   - Le label "dependencies" est ajoute automatiquement
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      # Verification hebdomadaire (chaque lundi)
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Paris"
+    # Nombre maximum de PRs ouvertes simultanement
+    open-pull-requests-limit: 10
+    # Labels a ajouter aux PRs Dependabot
+    labels:
+      - "dependencies"
+      - "automated"
+    # Prefixe pour les messages de commit
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    # Grouper les mises a jour mineures et patch ensemble
+    groups:
+      # Groupe pour les dependances de production
+      production-dependencies:
+        patterns:
+          - "express"
+          - "pg"
+      # Groupe pour les outils de dev
+      dev-dependencies:
+        patterns:
+          - "@types/*"
+          - "typescript"
+          - "jest"
+          - "ts-jest"
+          - "eslint"
+          - "@typescript-eslint/*"
+          - "prettier"
+          - "supertest"
+          - "ts-node"
+
+  # -----------------------------------------------
+  # MISE A JOUR DES GITHUB ACTIONS
+  # -----------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Des PRs pour mettre a jour les actions utilisees dans les workflows
+  #   - Exemple: actions/checkout@v4 -> actions/checkout@v5
+  #   - Important pour la securite (corrections de vulnerabilites dans les actions)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Paris"
+    open-pull-requests-limit: 5
+    labels:
+      - "workflows"
+      - "automated"
+    commit-message:
+      prefix: "ci"

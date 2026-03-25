@@ -1,0 +1,134 @@
+# =============================================================================
+# WORKFLOW: Appelant du Build Reutilisable
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Ce workflow apparait dans l'onglet Actions comme "Build avec Workflow Reutilisable"
+#   - Il appelle le workflow reutilisable reusable-build.yml
+#   - Le job reutilisable apparait comme un sous-groupe dans le graphe
+#   - Les outputs du workflow reutilisable sont utilises dans le job suivant
+#
+# BUT PEDAGOGIQUE:
+#   Montrer comment appeler un workflow reutilisable et utiliser ses outputs.
+#   C'est le patron "caller" du patron "caller/callee".
+# =============================================================================
+
+name: "Build avec Workflow Reutilisable"
+
+# -----------------------------------------------
+# DECLENCHEURS
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Declenche manuellement ou sur push vers develop
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'src/**'
+
+permissions:
+  contents: read
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: APPELER LE WORKFLOW REUTILISABLE
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job appelle le workflow reutilisable
+  #   - Il apparait avec un lien vers le workflow appele
+  #   - Les logs du workflow reutilisable sont integres dans ce workflow
+  call-reusable-build:
+    name: "Appeler le build reutilisable"
+    # -----------------------------------------------
+    # APPEL DU WORKFLOW REUTILISABLE
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Le mot-cle "uses" avec un chemin de fichier local
+    #   - Les inputs sont passes comme des parametres
+    #   - Les secrets sont transmis explicitement
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      # Passer la version de Node comme input
+      node-version: '22'
+      # Activer les tests
+      run-tests: true
+    # Transmettre les secrets (si configures dans le repository)
+    secrets:
+      npm-token: ${{ secrets.NPM_TOKEN }}
+
+  # -------------------------------------------
+  # JOB 2: UTILISER LES OUTPUTS DU BUILD
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job attend la fin du workflow reutilisable
+  #   - Il utilise l'output "build-artifact-name" du build
+  #   - Le graphe montre la dependance entre les deux jobs
+  use-build-output:
+    name: "Utiliser le resultat du build"
+    runs-on: ubuntu-latest
+    # Attendre que le workflow reutilisable soit termine
+    needs: call-reusable-build
+
+    steps:
+      # Afficher l'output du workflow reutilisable
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Le nom de l'artefact genere par le workflow reutilisable
+      - name: "Afficher le nom de l'artefact"
+        run: |
+          echo "::group::Output du workflow reutilisable"
+          echo "Nom de l'artefact: ${{ needs.call-reusable-build.outputs.build-artifact-name }}"
+          echo "::endgroup::"
+
+      # Telecharger l'artefact genere par le workflow reutilisable
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - L'artefact est telecharge depuis le job precedent
+      #   - Demontre le passage de donnees via les artefacts entre workflows
+      - name: "Telecharger l'artefact du build"
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.call-reusable-build.outputs.build-artifact-name }}
+          path: dist/
+
+      # Lister les fichiers compiles
+      - name: "Verifier les fichiers compiles"
+        run: |
+          echo "::group::Contenu de l'artefact de build"
+          ls -la dist/ 2>/dev/null || echo "Le dossier dist/ est vide (normal en simulation)"
+          echo "::endgroup::"
+
+      # Resume du workflow appelant
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un resume montrant comment les workflows reutilisables fonctionnent
+      - name: "Generer le resume"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Build avec Workflow Reutilisable
+
+          ## Flux d'execution
+
+          ```mermaid
+          flowchart LR
+              A[reusable-caller.yml] -->|appelle| B[reusable-build.yml]
+              B -->|output: artifact-name| C[Utiliser le resultat]
+              B -->|upload| D[Artefact de build]
+              C -->|download| D
+          ```
+
+          ## Details
+
+          | Etape | Description |
+          |-------|-------------|
+          | 1. Appel | `reusable-caller.yml` appelle `reusable-build.yml` avec `node-version: 22` |
+          | 2. Build | Le workflow reutilisable compile le projet et uploade l'artefact |
+          | 3. Output | Le nom de l'artefact est retourne via les outputs |
+          | 4. Utilisation | Le workflow appelant telecharge et utilise l'artefact |
+
+          ## Output recu
+
+          - **Nom de l'artefact**: `${{ needs.call-reusable-build.outputs.build-artifact-name }}`
+
+          > Les workflows reutilisables permettent de factoriser la logique commune
+          > et de la partager entre plusieurs workflows du meme repository ou
+          > meme entre repositories differents.
+          EOF

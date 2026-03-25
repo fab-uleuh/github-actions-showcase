@@ -1,0 +1,390 @@
+# =============================================================================
+# WORKFLOW: Publication de Release
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Ce workflow se declenche quand vous creez un tag v*.*.* (ex: v1.2.3)
+#   - Il cree automatiquement une Release GitHub avec:
+#     * Un changelog genere automatiquement
+#     * Les artefacts de build en piece jointe
+#     * Une image Docker publiee sur GHCR (GitHub Container Registry)
+#   - La release apparait dans l'onglet "Releases" du repository
+#   - L'image Docker apparait dans l'onglet "Packages"
+#
+# COMMENT DECLENCHER:
+#   git tag v1.0.0
+#   git push origin v1.0.0
+# =============================================================================
+
+name: "Release"
+
+# -----------------------------------------------
+# DECLENCHEUR: TAG SEMANTIQUE
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Le workflow se declenche sur push d'un tag v*.*.*
+#   - Le nom du tag apparait dans les details du workflow run
+#   - Le filtre "v[0-9]+.[0-9]+.[0-9]+" assure le format semver
+on:
+  push:
+    tags:
+      # Format: v1.0.0, v2.1.3, etc.
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+# Permissions pour creer des releases et publier des images
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: VALIDER LE TAG
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Premiere etape du pipeline de release
+  #   - Verifie que le tag respecte le format semver
+  validate-tag:
+    name: "Valider le tag"
+    runs-on: ubuntu-latest
+
+    # Output: la version sans le prefixe "v"
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+
+    steps:
+      # -----------------------------------------------
+      # EXTRACTION DE LA VERSION
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Le tag est parse pour extraire la version
+      #   - Le format est verifie (doit etre semver)
+      - name: "Extraire et valider la version"
+        id: parse
+        run: |
+          # Extraire la version du tag (enlever le prefixe "v")
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#v}"
+
+          echo "::group::Validation du tag"
+          echo "Tag complet: $TAG"
+          echo "Version extraite: $VERSION"
+
+          # Verifier le format semver
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Le tag '$TAG' ne respecte pas le format semver (X.Y.Z)"
+            exit 1
+          fi
+
+          echo "Format semver valide!"
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "::endgroup::"
+
+  # -------------------------------------------
+  # JOB 2: BUILD ET TESTS
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Build complet avec tests pour valider la release
+  #   - Les artefacts sont uploades pour la release
+  build-and-test:
+    name: "Build et Tests de Release"
+    runs-on: ubuntu-latest
+    needs: validate-tag
+
+    steps:
+      - name: "Checkout du code source"
+        uses: actions/checkout@v4
+
+      - name: "Configurer Node.js"
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: "Installer les dependances"
+        run: npm install
+
+      - name: "Verifier le linting"
+        run: npm run lint
+
+      - name: "Compiler le projet"
+        run: npm run build
+
+      - name: "Executer les tests"
+        run: npm run test:coverage
+
+      # Creer une archive de la release
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - L'artefact contient le code compile pret pour la production
+      - name: "Creer l'archive de release"
+        run: |
+          # Creer une archive avec les fichiers necessaires
+          mkdir -p release
+          cp -r dist/ release/dist/
+          cp package.json release/
+          cp package-lock.json release/
+          # Creer l'archive tar.gz
+          tar -czf "github-actions-showcase-v${{ needs.validate-tag.outputs.version }}.tar.gz" -C release .
+
+      # Uploader les artefacts de release
+      - name: "Uploader les artefacts de release"
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: |
+            github-actions-showcase-v${{ needs.validate-tag.outputs.version }}.tar.gz
+            coverage/
+          retention-days: 30
+
+  # -------------------------------------------
+  # JOB 3: GENERER LE CHANGELOG
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Le changelog est genere automatiquement a partir des commits
+  #   - Les commits sont classes par type (feat, fix, docs, etc.)
+  generate-changelog:
+    name: "Generer le Changelog"
+    runs-on: ubuntu-latest
+    needs: validate-tag
+
+    # Output: le contenu du changelog
+    outputs:
+      changelog: ${{ steps.changelog.outputs.content }}
+
+    steps:
+      - name: "Checkout du code source"
+        uses: actions/checkout@v4
+        with:
+          # Historique complet pour generer le changelog
+          fetch-depth: 0
+
+      # -----------------------------------------------
+      # GENERATION DU CHANGELOG
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Le changelog est genere a partir de l'historique Git
+      #   - Les commits conventionnels sont classes par categorie
+      - name: "Generer le changelog depuis les commits"
+        id: changelog
+        run: |
+          # Trouver le tag precedent
+          PREVIOUS_TAG=$(git tag --sort=-version:refname | head -2 | tail -1)
+          CURRENT_TAG="${GITHUB_REF#refs/tags/}"
+
+          echo "::group::Generation du changelog"
+          echo "Tag actuel: $CURRENT_TAG"
+          echo "Tag precedent: ${PREVIOUS_TAG:-'(premier tag)'}"
+
+          # Generer le changelog
+          CHANGELOG=""
+
+          if [ -n "$PREVIOUS_TAG" ] && [ "$PREVIOUS_TAG" != "$CURRENT_TAG" ]; then
+            # Extraire les commits entre les deux tags
+            COMMITS=$(git log ${PREVIOUS_TAG}..${CURRENT_TAG} --pretty=format:"- %s (%h)" --no-merges)
+          else
+            # Premier tag: utiliser tous les commits
+            COMMITS=$(git log --pretty=format:"- %s (%h)" --no-merges -20)
+          fi
+
+          # Construire le changelog formate
+          CHANGELOG="## Changements dans $CURRENT_TAG
+
+          ### Commits
+
+          $COMMITS
+
+          ### Statistiques
+
+          - **Commits**: $(echo "$COMMITS" | wc -l | tr -d ' ')
+          - **Tag precedent**: ${PREVIOUS_TAG:-'Aucun (premiere release)'}
+          - **Date**: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+          "
+
+          # Sauvegarder le changelog dans un fichier (pour eviter les problemes de multilignes)
+          echo "$CHANGELOG" > changelog.md
+
+          # Mettre le contenu dans l'output (encode pour multilignes)
+          {
+            echo 'content<<CHANGELOG_EOF'
+            cat changelog.md
+            echo 'CHANGELOG_EOF'
+          } >> $GITHUB_OUTPUT
+
+          echo "::endgroup::"
+
+          echo "Changelog genere avec succes!"
+
+      # Uploader le changelog comme artefact
+      - name: "Uploader le changelog"
+        uses: actions/upload-artifact@v4
+        with:
+          name: changelog
+          path: changelog.md
+
+  # -------------------------------------------
+  # JOB 4: CREER LA RELEASE GITHUB
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Une nouvelle Release apparait dans l'onglet "Releases"
+  #   - La release contient:
+  #     * Le changelog formate en Markdown
+  #     * Les artefacts (archive tar.gz) en piece jointe
+  #   - Un badge "Latest" est ajoute automatiquement
+  #   - Les contributeurs peuvent s'abonner aux notifications de release
+  create-release:
+    name: "Creer la Release GitHub"
+    runs-on: ubuntu-latest
+    needs: [validate-tag, build-and-test, generate-changelog]
+
+    steps:
+      # Telecharger les artefacts
+      - name: "Telecharger les artefacts de release"
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+
+      # -----------------------------------------------
+      # CREATION DE LA RELEASE
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Une page de Release avec le nom et la description
+      #   - Les fichiers joints sont telechargeables
+      #   - Le lien "Source code (zip)" et "Source code (tar.gz)" sont automatiques
+      #   - Un badge "Latest release" est ajoute
+      - name: "Creer la Release GitHub"
+        uses: softprops/action-gh-release@v2
+        with:
+          # Nom de la release (affiche en gros dans l'UI)
+          name: "Version ${{ needs.validate-tag.outputs.version }}"
+          # Corps de la release (le changelog)
+          body: |
+            # Release v${{ needs.validate-tag.outputs.version }}
+
+            ${{ needs.generate-changelog.outputs.changelog }}
+
+            ## Installation
+
+            ```bash
+            # Cloner et installer
+            git clone https://github.com/${{ github.repository }}.git
+            cd github-actions-showcase
+            git checkout v${{ needs.validate-tag.outputs.version }}
+            npm install
+            npm run build
+            ```
+
+            ## Image Docker
+
+            ```bash
+            docker pull ghcr.io/${{ github.repository }}:${{ needs.validate-tag.outputs.version }}
+            ```
+
+            ---
+            *Release generee automatiquement par GitHub Actions*
+          # Fichiers a joindre a la release
+          files: |
+            github-actions-showcase-v${{ needs.validate-tag.outputs.version }}.tar.gz
+          # Marquer comme "pre-release" si la version contient un suffixe
+          prerelease: false
+          # Generer automatiquement les notes de release GitHub
+          generate_release_notes: true
+
+      # Resume de la release
+      - name: "Generer le resume de la release"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Release v${{ needs.validate-tag.outputs.version }} Creee ✅
+
+          | Information | Valeur |
+          |-------------|--------|
+          | Version | `${{ needs.validate-tag.outputs.version }}` |
+          | Tag | `v${{ needs.validate-tag.outputs.version }}` |
+          | Commit | `${{ github.sha }}` |
+          | Auteur | @${{ github.actor }} |
+
+          La release est disponible dans l'onglet **Releases** du repository.
+          EOF
+
+  # -------------------------------------------
+  # JOB 5: CONSTRUIRE ET PUBLIER L'IMAGE DOCKER
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - L'image Docker est construite et publiee sur GHCR
+  #   - Elle apparait dans l'onglet "Packages" du repository
+  #   - Les tags de l'image correspondent a la version et "latest"
+  build-container:
+    name: "Publier l'image Docker (GHCR)"
+    runs-on: ubuntu-latest
+    needs: [validate-tag, create-release]
+
+    steps:
+      - name: "Checkout du code source"
+        uses: actions/checkout@v4
+
+      # -----------------------------------------------
+      # CONNEXION AU REGISTRE GITHUB
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Connexion au GitHub Container Registry (ghcr.io)
+      #   - Le token GITHUB_TOKEN est utilise automatiquement
+      - name: "Se connecter a GitHub Container Registry"
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # -----------------------------------------------
+      # METADONNEES DE L'IMAGE
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les tags et labels de l'image sont generes automatiquement
+      - name: "Extraire les metadonnees Docker"
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          # Tags a appliquer a l'image
+          tags: |
+            # Tag avec la version semver
+            type=semver,pattern={{version}}
+            # Tag avec version majeure.mineure
+            type=semver,pattern={{major}}.{{minor}}
+            # Tag "latest"
+            type=raw,value=latest
+
+      # -----------------------------------------------
+      # CONSTRUCTION ET PUBLICATION
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les etapes du Dockerfile sont visibles dans les logs
+      #   - L'image est poussee automatiquement vers GHCR
+      #   - Les tags appliques sont affiches
+      - name: "Construire et publier l'image Docker"
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Resume de l'image Docker
+      - name: "Generer le resume Docker"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Image Docker Publiee ✅
+
+          | Information | Valeur |
+          |-------------|--------|
+          | Registre | GitHub Container Registry (ghcr.io) |
+          | Image | `ghcr.io/${{ github.repository }}` |
+          | Tags | `${{ needs.validate-tag.outputs.version }}`, `latest` |
+
+          ### Utilisation
+
+          ```bash
+          docker pull ghcr.io/${{ github.repository }}:${{ needs.validate-tag.outputs.version }}
+          docker run -p 3000:3000 ghcr.io/${{ github.repository }}:${{ needs.validate-tag.outputs.version }}
+          ```
+
+          L'image est visible dans l'onglet **Packages** du repository.
+          EOF

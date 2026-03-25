@@ -1,0 +1,252 @@
+# =============================================================================
+# WORKFLOW: Analyses de Securite
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Ce workflow execute trois types d'analyses de securite:
+#     1. CodeQL: Analyse statique du code (onglet "Security" > "Code scanning")
+#     2. Dependency Review: Verification des dependances sur les PRs
+#     3. OSSF Scorecard: Score de securite du projet
+#   - Les resultats CodeQL apparaissent dans l'onglet "Security" du repository
+#   - Les alertes de securite sont classees par severite
+#   - Dependency Review bloque les PRs qui ajoutent des dependances vulnerables
+#
+# PREREQUIS:
+#   - Activez "Code scanning" dans Settings > Security > Code scanning
+#   - Les resultats SARIF sont uploades automatiquement
+# =============================================================================
+
+name: "Analyses de Securite"
+
+# -----------------------------------------------
+# DECLENCHEURS
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - CodeQL s'execute sur push vers main et sur les PRs
+#   - Le cron planifie une analyse hebdomadaire (lundi a 8h UTC)
+#   - L'analyse programmee apparait avec le declencheur "schedule"
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Analyse planifiee hebdomadaire
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un declencheur "schedule" apparait avec la prochaine execution prevue
+  schedule:
+    # Chaque lundi a 8h00 UTC
+    - cron: '0 8 * * 1'
+
+# Permissions necessaires pour les analyses de securite
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Les permissions sont visibles dans les details du workflow run
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: ANALYSE CODEQL
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un job "CodeQL" dans le graphe du workflow
+  #   - Les resultats apparaissent dans:
+  #     * L'onglet "Security" > "Code scanning alerts"
+  #     * Les annotations sur les PRs (dans "Files changed")
+  #   - Chaque alerte a une severite (critique, haute, moyenne, basse)
+  #   - Les alertes incluent un chemin d'exploitation et des recommandations
+  codeql-analysis:
+    name: "Analyse CodeQL"
+    runs-on: ubuntu-latest
+
+    # -----------------------------------------------
+    # STRATEGIE: LANGAGES A ANALYSER
+    # -----------------------------------------------
+    # CE QUE VOUS VERREZ DANS L'UI:
+    #   - Un job par langage dans la matrice
+    #   - Pour ce projet: javascript/typescript
+    strategy:
+      fail-fast: false
+      matrix:
+        # Langages a analyser
+        # CodeQL supporte: javascript, typescript, python, java, go, csharp, cpp, ruby
+        language: ['javascript-typescript']
+
+    steps:
+      - name: "Checkout du code source"
+        uses: actions/checkout@v4
+
+      # -----------------------------------------------
+      # INITIALISATION DE CODEQL
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - "Initialize CodeQL" avec le langage analyse
+      #   - Le telechargement de la base de donnees CodeQL
+      #   - La configuration des requetes de securite
+      - name: "Initialiser CodeQL"
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          # Utiliser les requetes de securite etendues
+          # CE QUE VOUS VERREZ DANS L'UI:
+          #   - "security-extended" inclut plus de regles que "security-and-quality"
+          queries: security-extended
+
+      # -----------------------------------------------
+      # COMPILATION AUTOMATIQUE
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - CodeQL tente de compiler automatiquement le projet
+      #   - Pour JavaScript/TypeScript, l'autobuild est generalement suffisant
+      - name: "Compilation automatique (Autobuild)"
+        uses: github/codeql-action/autobuild@v3
+
+      # -----------------------------------------------
+      # EXECUTION DE L'ANALYSE
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - L'analyse prend quelques minutes
+      #   - Les resultats sont uploades automatiquement en format SARIF
+      #   - Les alertes apparaissent dans Security > Code scanning
+      - name: "Executer l'analyse CodeQL"
+        uses: github/codeql-action/analyze@v3
+        with:
+          # La categorie aide a organiser les resultats
+          category: "/language:${{ matrix.language }}"
+
+  # -------------------------------------------
+  # JOB 2: REVUE DES DEPENDANCES
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job s'execute UNIQUEMENT sur les Pull Requests
+  #   - Il analyse les changements dans package.json / package-lock.json
+  #   - Si une dependance vulnerabe est ajoutee, le job ECHOUE
+  #   - Un commentaire est ajoute au PR avec les details
+  #   - Les vulnerabilites sont classees par severite
+  dependency-review:
+    name: "Revue des Dependances"
+    runs-on: ubuntu-latest
+    # S'execute seulement sur les PRs (pas sur push)
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - name: "Checkout du code source"
+        uses: actions/checkout@v4
+
+      # -----------------------------------------------
+      # ACTION DE REVUE DES DEPENDANCES
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un resume des dependances ajoutees/modifiees/supprimees
+      #   - Les vulnerabilites connues sont signalees
+      #   - Le job echoue si une vulnerabilite critique est detectee
+      - name: "Analyser les changements de dependances"
+        uses: actions/dependency-review-action@v4
+        with:
+          # Echouer si des vulnerabilites de severite haute ou critique sont trouvees
+          fail-on-severity: high
+          # Refuser les licences non compatibles
+          deny-licenses: GPL-3.0, AGPL-3.0
+          # Commenter le PR avec le resultat
+          comment-summary-in-pr: always
+
+      # Resume de la revue
+      - name: "Generer le resume de la revue"
+        if: always()
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Revue des Dependances
+
+          L'action `dependency-review-action` a analyse les changements
+          de dependances dans cette Pull Request.
+
+          ### Criteres de verification
+
+          | Critere | Valeur |
+          |---------|--------|
+          | Severite minimale pour echec | `high` |
+          | Licences refusees | GPL-3.0, AGPL-3.0 |
+          | Commentaire PR | Toujours |
+
+          > **Astuce**: Consultez l'onglet "Security" pour voir les alertes
+          > de dependances au niveau du repository.
+          EOF
+
+  # -------------------------------------------
+  # JOB 3: OSSF SCORECARD
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job s'execute uniquement sur la branche main
+  #   - Il genere un score de securite du projet (0-10)
+  #   - Les resultats sont uploades en format SARIF
+  #   - Le score est base sur les bonnes pratiques de securite:
+  #     * Protection des branches
+  #     * Revue de code
+  #     * Analyse des dependances
+  #     * Workflows securises
+  #     * etc.
+  scorecard:
+    name: "OSSF Scorecard"
+    runs-on: ubuntu-latest
+    # S'execute seulement sur la branche principale
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: "Checkout du code source"
+        uses: actions/checkout@v4
+        with:
+          # Historique complet necessaire pour l'analyse
+          fetch-depth: 0
+
+      # -----------------------------------------------
+      # ANALYSE OSSF SCORECARD
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un score global et des scores par categorie
+      #   - Les resultats SARIF sont visibles dans Security > Code scanning
+      - name: "Executer l'analyse OSSF Scorecard"
+        uses: ossf/scorecard-action@v2.4.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          # Publier les resultats (visible sur api.securityscorecards.dev)
+          publish_results: true
+
+      # Uploader les resultats SARIF
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les resultats apparaissent dans Security > Code scanning
+      #   - Chaque verification a un score et des recommandations
+      - name: "Uploader les resultats SARIF"
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: results.sarif
+
+      # Resume du Scorecard
+      - name: "Generer le resume Scorecard"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## OSSF Scorecard
+
+          L'analyse OSSF Scorecard evalue les bonnes pratiques de securite
+          du repository.
+
+          ### Categories evaluees
+
+          | Categorie | Description |
+          |-----------|-------------|
+          | Branch Protection | Protection des branches (regles de merge) |
+          | Code Review | Politique de revue de code |
+          | Dependency Update | Mise a jour des dependances (Dependabot) |
+          | Maintained | Activite recente du projet |
+          | Vulnerabilities | Vulnerabilites connues |
+          | License | Presence d'une licence |
+          | Security Policy | Fichier SECURITY.md |
+          | Signed Releases | Signatures des releases |
+          | Token Permissions | Permissions minimales des tokens |
+          | Dangerous Workflow | Patterns dangereux dans les workflows |
+
+          > **Consultez les resultats**: Les scores detailles sont disponibles
+          > dans l'onglet "Security" > "Code scanning alerts" (categorie: scorecard).
+          > Vous pouvez aussi consulter [api.securityscorecards.dev](https://api.securityscorecards.dev).
+          EOF

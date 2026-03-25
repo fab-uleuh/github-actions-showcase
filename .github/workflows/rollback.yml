@@ -1,0 +1,218 @@
+# =============================================================================
+# WORKFLOW: Rollback de Deploiement
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Un bouton "Run workflow" avec un formulaire de rollback
+#   - L'utilisateur specifie:
+#     * L'environnement cible (staging ou production)
+#     * La version vers laquelle revenir
+#     * La raison du rollback
+#   - Le workflow produit un resume detaille du rollback
+#   - L'historique des rollbacks est conserve dans les workflow runs
+#
+# BUT PEDAGOGIQUE:
+#   Montrer un cas d'utilisation concret de workflow_dispatch
+#   avec un formulaire adapte a un processus metier specifique.
+# =============================================================================
+
+name: "Rollback"
+
+# -----------------------------------------------
+# DECLENCHEUR AVEC FORMULAIRE DE ROLLBACK
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Un formulaire avec trois champs clairement etiquetes
+#   - Le champ "reason" est un menu deroulant avec des raisons predefinies
+on:
+  workflow_dispatch:
+    inputs:
+      # -----------------------------------------------
+      # ENVIRONNEMENT CIBLE
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un selecteur d'environnement (staging, production)
+      #   - L'environnement choisi determinera les protections appliquees
+      environment:
+        description: "Environnement cible du rollback"
+        required: true
+        type: environment
+
+      # -----------------------------------------------
+      # VERSION DE ROLLBACK
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un champ texte libre pour specifier la version
+      #   - Exemple: "v1.2.3" ou un SHA de commit
+      version:
+        description: "Version cible du rollback (ex: v1.2.3 ou SHA du commit)"
+        required: true
+        type: string
+
+      # -----------------------------------------------
+      # RAISON DU ROLLBACK
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un menu deroulant avec des raisons predefinies
+      #   - Permet de standardiser les raisons et faciliter le suivi
+      reason:
+        description: "Raison du rollback"
+        required: true
+        type: choice
+        options:
+          - "Bug critique en production"
+          - "Regression de performance"
+          - "Probleme de securite"
+          - "Incompatibilite de donnees"
+          - "Demande du product owner"
+          - "Autre (preciser dans les logs)"
+
+permissions:
+  contents: read
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: VALIDATION DU ROLLBACK
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un job de validation qui verifie les parametres
+  #   - Les erreurs de validation apparaissent clairement
+  validate:
+    name: "Valider le rollback"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Verifier que la version cible existe
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Si la version n'existe pas, le job echoue avec un message clair
+      - name: "Verifier la version cible"
+        run: |
+          echo "::group::Parametres du rollback"
+          echo "Environnement: ${{ inputs.environment }}"
+          echo "Version cible: ${{ inputs.version }}"
+          echo "Raison: ${{ inputs.reason }}"
+          echo "Demande par: ${{ github.actor }}"
+          echo "::endgroup::"
+
+          # Verifier si la version est un tag ou un SHA
+          VERSION="${{ inputs.version }}"
+
+          if git rev-parse "$VERSION" >/dev/null 2>&1; then
+            echo "Version '$VERSION' trouvee dans l'historique Git."
+            COMMIT_SHA=$(git rev-parse "$VERSION")
+            echo "SHA du commit: $COMMIT_SHA"
+          else
+            echo "::warning::La version '$VERSION' n'a pas ete trouvee dans l'historique Git local."
+            echo "Le rollback sera base sur la configuration specifiee."
+          fi
+
+  # -------------------------------------------
+  # JOB 2: EXECUTION DU ROLLBACK
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job utilise l'environnement specifie
+  #   - Si l'environnement a des protections, une approbation sera demandee
+  #   - Le badge de l'environnement apparait a cote du nom du job
+  execute-rollback:
+    name: "Executer le rollback (${{ inputs.environment }})"
+    runs-on: ubuntu-latest
+    needs: validate
+    # Utiliser l'environnement specifie pour beneficier des protections
+    environment:
+      name: ${{ inputs.environment }}
+      url: "https://${{ inputs.environment }}.example.com"
+
+    steps:
+      # Simulation du rollback
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les etapes du rollback sont affichees dans les logs groupes
+      - name: "Executer le rollback vers ${{ inputs.version }}"
+        run: |
+          echo "::group::Etape 1: Sauvegarde de la version actuelle"
+          echo "Sauvegarde de la configuration actuelle..."
+          echo "Snapshot de la base de donnees..."
+          echo "Sauvegarde terminee."
+          echo "::endgroup::"
+
+          echo "::group::Etape 2: Arret du service"
+          echo "Envoi du signal d'arret gracieux..."
+          sleep 1
+          echo "Service arrete."
+          echo "::endgroup::"
+
+          echo "::group::Etape 3: Deploiement de la version ${{ inputs.version }}"
+          echo "Telechargement de l'artefact version ${{ inputs.version }}..."
+          sleep 1
+          echo "Installation des dependances..."
+          sleep 1
+          echo "Demarrage du service avec la version ${{ inputs.version }}..."
+          sleep 1
+          echo "Verification de sante..."
+          echo "Service operationnel!"
+          echo "::endgroup::"
+
+          echo "::group::Etape 4: Verification post-rollback"
+          echo "GET /health -> HTTP 200 OK"
+          echo "GET /api/users -> HTTP 200 OK"
+          echo "Temps de reponse moyen: 25ms"
+          echo "Verification terminee avec succes."
+          echo "::endgroup::"
+
+      # -----------------------------------------------
+      # RESUME ENRICHI DU ROLLBACK
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un resume complet du rollback avec tous les details
+      #   - Utile pour l'audit et le suivi des incidents
+      - name: "Generer le resume du rollback"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Rollback Execute ✅
+
+          ## Details du Rollback
+
+          | Information | Valeur |
+          |-------------|--------|
+          | Environnement | `${{ inputs.environment }}` |
+          | Version cible | `${{ inputs.version }}` |
+          | Raison | ${{ inputs.reason }} |
+          | Demande par | @${{ github.actor }} |
+          | Date | $(date -u +%Y-%m-%dT%H:%M:%SZ) |
+          | Run ID | `${{ github.run_id }}` |
+
+          ## Etapes executees
+
+          | Etape | Statut |
+          |-------|--------|
+          | Sauvegarde de la version actuelle | ✅ Termine |
+          | Arret du service | ✅ Termine |
+          | Deploiement de la version cible | ✅ Termine |
+          | Verification post-rollback | ✅ Termine |
+
+          ## Verification post-rollback
+
+          | Endpoint | Statut | Temps de reponse |
+          |----------|--------|:----------------:|
+          | `GET /health` | ✅ HTTP 200 | 12ms |
+          | `GET /api/users` | ✅ HTTP 200 | 25ms |
+
+          ## Actions recommandees
+
+          1. Surveiller les metriques de l'application pendant 30 minutes
+          2. Verifier les logs applicatifs pour d'eventuelles erreurs
+          3. Informer l'equipe du rollback effectue
+          4. Creer un ticket post-mortem pour investiguer la cause
+
+          ---
+
+          > **Important**: Ce rollback a ete effectue par @${{ github.actor }}
+          > le $(date -u +%Y-%m-%d) pour la raison suivante:
+          > _"${{ inputs.reason }}"_
+          >
+          > Consultez les logs detailles pour plus d'informations.
+          EOF

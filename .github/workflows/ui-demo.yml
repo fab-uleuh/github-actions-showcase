@@ -1,0 +1,457 @@
+# =============================================================================
+# WORKFLOW: Demonstration des fonctionnalites UI de GitHub Actions
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Ce workflow peut etre declenche manuellement depuis l'onglet Actions
+#   - Il demontre TOUTES les fonctionnalites visuelles de GitHub Actions:
+#     * Job Summaries avec Markdown riche (tableaux, Mermaid, details)
+#     * Annotations (erreurs, avertissements, notices) sur les fichiers
+#     * Groupes de logs pour organiser la sortie
+#     * Masquage de valeurs sensibles dans les logs
+#
+# BUT PEDAGOGIQUE:
+#   Ce workflow est concu pour montrer ce que GitHub Actions peut afficher
+#   dans son interface. Executez-le et explorez chaque onglet!
+# =============================================================================
+
+name: "Demo UI GitHub Actions"
+
+# -----------------------------------------------
+# DECLENCHEURS
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Un bouton "Run workflow" apparait dans l'onglet Actions
+#   - Se declenche aussi automatiquement sur push vers main
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+# Permissions necessaires pour ecrire des annotations
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: DEMONSTRATION DES JOB SUMMARIES
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Un onglet "Summary" sur la page du workflow run
+  #   - Du contenu Markdown richement formate:
+  #     * Tableaux avec resultats de tests
+  #     * Diagramme Mermaid (rendu graphiquement par GitHub)
+  #     * Sections depliables <details>
+  #     * Blocs de code syntaxiquement colores
+  #     * Badges et metriques de build
+  job-summary-demo:
+    name: "Demo Job Summary"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      # -----------------------------------------------
+      # TABLEAU DE RESULTATS DE TESTS
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un beau tableau Markdown avec des emojis de statut
+      #   - Chaque ligne represente un test fictif avec son resultat
+      - name: "Generer le tableau des resultats de tests"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Rapport de Tests Complet
+
+          ## Resultats des Tests Unitaires
+
+          | Suite de Tests | Tests | Reussis | Echoues | Ignores | Duree |
+          |:---------------|------:|--------:|--------:|--------:|------:|
+          | `math.test.ts` | 12 | 12 | 0 | 0 | 0.45s |
+          | `format.test.ts` | 9 | 9 | 0 | 0 | 0.32s |
+          | `health.test.ts` | 4 | 4 | 0 | 0 | 0.28s |
+          | `users.test.ts` | 8 | 7 | 1 | 0 | 1.23s |
+          | **Total** | **33** | **32** | **1** | **0** | **2.28s** |
+
+          > **Taux de reussite**: 96.97% (32/33 tests reussis)
+
+          EOF
+
+      # -----------------------------------------------
+      # DIAGRAMME MERMAID
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - GitHub rend automatiquement les diagrammes Mermaid en SVG
+      #   - Ce diagramme montre l'architecture du pipeline CI/CD
+      - name: "Generer le diagramme Mermaid"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Architecture du Pipeline CI/CD
+
+          ```mermaid
+          flowchart TD
+              A[Push / PR] --> B[Lint et Format]
+              B --> C{Matrice de Build}
+              C --> D[Node 18 - Ubuntu]
+              C --> E[Node 20 - Ubuntu]
+              C --> F[Node 22 - Ubuntu]
+              C --> G[Node 18 - macOS]
+              C --> H[Node 20 - macOS]
+              C --> I[Node 22 - macOS]
+              D & E & F & G & H & I --> J[Tests Integration]
+              J --> K[Resume CI]
+              K --> L{Branche main?}
+              L -->|Oui| M[Deploiement Staging]
+              L -->|Non| N[Fin]
+              M --> O[Tests de Fumee]
+              O --> P[Deploiement Production]
+          ```
+
+          EOF
+
+      # -----------------------------------------------
+      # SECTIONS DEPLIABLES
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Des sections <details> que l'on peut deplier/replier
+      #   - Parfait pour cacher les logs verbeux tout en les gardant accessibles
+      - name: "Generer les sections depliables"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Details du Build
+
+          <details>
+          <summary>📋 Versions des outils utilises (cliquez pour deplier)</summary>
+
+          | Outil | Version |
+          |-------|---------|
+          | Node.js | v22.11.0 |
+          | npm | 10.9.0 |
+          | TypeScript | 5.6.3 |
+          | Jest | 29.7.0 |
+          | ESLint | 8.57.0 |
+          | Prettier | 3.4.1 |
+
+          </details>
+
+          <details>
+          <summary>📊 Metriques de couverture de code (cliquez pour deplier)</summary>
+
+          | Fichier | Lignes | Branches | Fonctions |
+          |---------|-------:|---------:|----------:|
+          | `src/utils/math.ts` | 100% | 95.2% | 100% |
+          | `src/utils/format.ts` | 98.5% | 90.0% | 100% |
+          | `src/routes/health.ts` | 100% | 100% | 100% |
+          | `src/routes/users.ts` | 85.7% | 80.0% | 100% |
+          | `src/db/connection.ts` | 75.0% | 66.7% | 100% |
+          | **Global** | **92.3%** | **86.4%** | **100%** |
+
+          > Seuil minimum: 80% de couverture sur les lignes
+
+          </details>
+
+          <details>
+          <summary>🔍 Logs de compilation TypeScript (cliquez pour deplier)</summary>
+
+          ```
+          $ tsc
+          Compilation terminee avec succes.
+          Fichiers generes: 12
+          Duree: 2.34s
+          Taille du bundle: 45.2 KB (non minifie)
+          ```
+
+          </details>
+
+          EOF
+
+      # -----------------------------------------------
+      # BLOCS DE CODE ET METRIQUES
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Des blocs de code avec coloration syntaxique
+      #   - Des metriques de build formatees
+      - name: "Generer les blocs de code et metriques"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          ## Exemple de Code Genere
+
+          ```typescript
+          // Point d'entree de l'application
+          import express from 'express';
+          import { healthRouter } from './routes/health';
+          import { usersRouter } from './routes/users';
+
+          const app = express();
+          app.use('/health', healthRouter);
+          app.use('/api/users', usersRouter);
+          ```
+
+          ## Metriques de Performance du Build
+
+          | Metrique | Valeur | Seuil | Statut |
+          |----------|-------:|------:|:------:|
+          | Temps de build | 12.4s | < 30s | ✅ |
+          | Temps des tests | 2.28s | < 60s | ✅ |
+          | Taille du bundle | 45.2 KB | < 500 KB | ✅ |
+          | Nombre de dependances | 2 (prod) | < 50 | ✅ |
+          | Couverture de code | 92.3% | > 80% | ✅ |
+          | Avertissements lint | 0 | 0 | ✅ |
+
+          ## Badges de Statut
+
+          ![Build](https://img.shields.io/badge/build-passing-brightgreen)
+          ![Tests](https://img.shields.io/badge/tests-32%20passed-brightgreen)
+          ![Coverage](https://img.shields.io/badge/coverage-92.3%25-brightgreen)
+          ![Lint](https://img.shields.io/badge/lint-0%20warnings-brightgreen)
+
+          ---
+          *Rapport genere automatiquement par le workflow "Demo UI GitHub Actions"*
+          EOF
+
+  # -------------------------------------------
+  # JOB 2: DEMONSTRATION DES ANNOTATIONS
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Des annotations colorees apparaissent directement sur les fichiers
+  #   - Erreur (rouge): indique un probleme critique dans le code
+  #   - Avertissement (jaune): signale quelque chose a ameliorer
+  #   - Notice (bleu): information utile non bloquante
+  #   - Dans un PR, les annotations apparaissent DANS le diff du fichier
+  annotations-demo:
+    name: "Demo Annotations"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      # -----------------------------------------------
+      # ANNOTATION D'ERREUR
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Une annotation ROUGE apparait sur le fichier math.ts, ligne 15
+      #   - Dans un PR, l'annotation est visible dans l'onglet "Files changed"
+      #   - Le titre de l'annotation est affiche en gras
+      - name: "Emettre des annotations d'erreur"
+        run: |
+          # Syntaxe: ::error file=FICHIER,line=LIGNE,col=COLONNE,title=TITRE::MESSAGE
+          echo "::error file=src/utils/math.ts,line=15,col=5,title=Performance: Fibonacci recursif::La fonction fibonacci utilise une approche iterative - c'est bien! Mais attention aux valeurs de n > 75 qui pourraient depasser Number.MAX_SAFE_INTEGER."
+          echo "::error file=src/routes/users.ts,line=18,col=3,title=Securite: Injection SQL potentielle::Verifier que les parametres sont bien echappes. L'utilisation de requetes parametrees ($1, $2) est la bonne pratique - continuez ainsi!"
+
+      # -----------------------------------------------
+      # ANNOTATION D'AVERTISSEMENT
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Une annotation JAUNE apparait sur le fichier index.ts
+      #   - Les avertissements n'empechent pas le build de reussir
+      - name: "Emettre des annotations d'avertissement"
+        run: |
+          # Syntaxe: ::warning file=FICHIER,line=LIGNE,title=TITRE::MESSAGE
+          echo "::warning file=src/index.ts,line=25,title=Configuration: Port en dur::Le port par defaut (3000) est defini en dur. Envisagez d'utiliser une variable d'environnement obligatoire en production."
+          echo "::warning file=src/db/connection.ts,line=8,title=Robustesse: Pool de connexions::Le pool de connexions n'a pas de configuration de taille maximale. En production, ajoutez max, idleTimeoutMillis et connectionTimeoutMillis."
+          echo "::warning file=tests/integration/users.test.ts,line=5,title=Tests: Chaine de connexion::La chaine de connexion de test est definie en dur. Utilisez des variables d'environnement pour plus de flexibilite."
+
+      # -----------------------------------------------
+      # ANNOTATION DE NOTICE
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Une annotation BLEUE (informative) apparait sur le fichier
+      #   - Les notices sont les moins intrusives visuellement
+      - name: "Emettre des annotations de notice"
+        run: |
+          # Syntaxe: ::notice file=FICHIER,line=LIGNE,title=TITRE::MESSAGE
+          echo "::notice file=README.md,line=1,title=Documentation: A jour::Le README est bien structure et a jour. Pensez a ajouter des exemples d'utilisation de l'API."
+          echo "::notice file=package.json,line=1,title=Info: Dependances::Toutes les dependances sont a jour. Prochaine verification prevue par Dependabot."
+          echo "::notice file=src/utils/format.ts,line=1,title=Qualite: Bien teste::Ce module a une couverture de test de 98.5%. Excellent travail!"
+
+      # Resume des annotations emises
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un compteur d'annotations apparait en haut du workflow run
+      #   - Exemple: "2 errors, 3 warnings, 3 notices"
+      - name: "Generer le resume des annotations"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Resume des Annotations
+
+          Ce job a emis des annotations sur plusieurs fichiers du projet.
+          Consultez l'onglet **"Files changed"** d'un PR pour les voir en contexte.
+
+          | Type | Nombre | Description |
+          |------|-------:|-------------|
+          | Erreur | 2 | Problemes critiques a corriger |
+          | Avertissement | 3 | Ameliorations recommandees |
+          | Notice | 3 | Informations utiles |
+
+          > **Astuce**: Dans un PR, les annotations apparaissent directement
+          > dans le diff, a cote des lignes de code concernees.
+          EOF
+
+  # -------------------------------------------
+  # JOB 3: DEMONSTRATION DES GROUPES DE LOGS
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Les logs sont organises en sections depliables
+  #   - Chaque groupe peut etre deplie/replie independamment
+  #   - Cela rend les logs longs beaucoup plus lisibles
+  grouped-logs-demo:
+    name: "Demo Groupes de Logs"
+    runs-on: ubuntu-latest
+
+    steps:
+      # -----------------------------------------------
+      # GROUPES DE LOGS
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Chaque ::group:: cree une section depliable dans les logs
+      #   - Le titre du groupe est affiche en gras
+      #   - Le contenu est replie par defaut (cliquez pour deplier)
+      #   - Tres utile pour organiser des sorties longues
+      - name: "Afficher les informations systeme en groupes"
+        run: |
+          # Groupe 1: Informations sur l'environnement
+          echo "::group::Informations sur le systeme d'exploitation"
+          echo "Systeme: $(uname -a)"
+          echo "Distribution: $(cat /etc/os-release | head -5)"
+          echo "Memoire disponible: $(free -h | head -2)"
+          echo "Espace disque: $(df -h / | tail -1)"
+          echo "::endgroup::"
+
+          # Groupe 2: Versions des outils
+          echo "::group::Versions des outils installes"
+          echo "Node.js: $(node --version 2>/dev/null || echo 'non installe')"
+          echo "npm: $(npm --version 2>/dev/null || echo 'non installe')"
+          echo "Python: $(python3 --version 2>/dev/null || echo 'non installe')"
+          echo "Git: $(git --version)"
+          echo "Docker: $(docker --version 2>/dev/null || echo 'non installe')"
+          echo "::endgroup::"
+
+          # Groupe 3: Variables d'environnement GitHub
+          echo "::group::Variables d'environnement GitHub Actions"
+          echo "GITHUB_WORKFLOW: $GITHUB_WORKFLOW"
+          echo "GITHUB_RUN_ID: $GITHUB_RUN_ID"
+          echo "GITHUB_RUN_NUMBER: $GITHUB_RUN_NUMBER"
+          echo "GITHUB_ACTOR: $GITHUB_ACTOR"
+          echo "GITHUB_REPOSITORY: $GITHUB_REPOSITORY"
+          echo "GITHUB_EVENT_NAME: $GITHUB_EVENT_NAME"
+          echo "GITHUB_REF: $GITHUB_REF"
+          echo "GITHUB_SHA: $GITHUB_SHA"
+          echo "RUNNER_OS: $RUNNER_OS"
+          echo "RUNNER_ARCH: $RUNNER_ARCH"
+          echo "::endgroup::"
+
+          # Groupe 4: Structure du projet
+          echo "::group::Structure du repertoire du projet"
+          find . -type f -not -path './node_modules/*' -not -path './.git/*' | head -50 | sort
+          echo "::endgroup::"
+
+          # Groupe 5: Simulation de logs de build
+          echo "::group::Simulation des logs de compilation"
+          echo "[INFO] Demarrage de la compilation TypeScript..."
+          echo "[INFO] Chargement de tsconfig.json..."
+          echo "[INFO] Compilation de src/index.ts..."
+          echo "[INFO] Compilation de src/routes/health.ts..."
+          echo "[INFO] Compilation de src/routes/users.ts..."
+          echo "[INFO] Compilation de src/db/connection.ts..."
+          echo "[INFO] Compilation de src/utils/math.ts..."
+          echo "[INFO] Compilation de src/utils/format.ts..."
+          echo "[INFO] Generation des fichiers .d.ts..."
+          echo "[INFO] Generation des source maps..."
+          echo "[SUCCESS] Compilation terminee en 2.34s - 12 fichiers generes"
+          echo "::endgroup::"
+
+      # Resume pour ce job
+      - name: "Generer le resume des groupes"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Demo des Groupes de Logs
+
+          Ce job demontre comment organiser les logs en sections depliables
+          grace aux commandes `::group::` et `::endgroup::`.
+
+          ## Groupes crees
+
+          1. **Informations sur le systeme** - Details de l'OS et des ressources
+          2. **Versions des outils** - Versions de Node, npm, Python, etc.
+          3. **Variables GitHub** - Variables d'environnement injectees par Actions
+          4. **Structure du projet** - Arborescence des fichiers
+          5. **Logs de compilation** - Simulation d'une sortie de build
+
+          > **Astuce**: Cliquez sur le nom d'un groupe dans les logs pour le deplier/replier.
+          EOF
+
+  # -------------------------------------------
+  # JOB 4: DEMONSTRATION DU MASQUAGE
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Les valeurs masquees sont remplacees par "***" dans TOUS les logs
+  #   - Meme si vous essayez de les afficher, elles restent cachees
+  #   - Essentiel pour la securite des secrets et tokens
+  masking-demo:
+    name: "Demo Masquage de Valeurs"
+    runs-on: ubuntu-latest
+
+    steps:
+      # -----------------------------------------------
+      # MASQUAGE DE VALEURS SENSIBLES
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les valeurs masquees apparaissent comme "***" dans les logs
+      #   - Peu importe comment vous essayez de les afficher
+      #   - Le masquage est applique APRES l'execution de la commande
+      - name: "Demonstrer le masquage de valeurs"
+        run: |
+          # Definir des valeurs fictives a masquer
+          MON_TOKEN="ghp_AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+          MON_MOT_DE_PASSE="SuperSecretPassword2024!"
+          MA_CLE_API="sk-proj-abcdef1234567890abcdef"
+
+          # Masquer ces valeurs - elles seront remplacees par *** dans les logs
+          echo "::add-mask::$MON_TOKEN"
+          echo "::add-mask::$MON_MOT_DE_PASSE"
+          echo "::add-mask::$MA_CLE_API"
+
+          # Essayer d'afficher les valeurs masquees
+          echo "--- Tentative d'affichage des valeurs masquees ---"
+          echo "Token: $MON_TOKEN"
+          echo "Mot de passe: $MON_MOT_DE_PASSE"
+          echo "Cle API: $MA_CLE_API"
+          echo ""
+          echo "--- Les valeurs ci-dessus devraient apparaitre comme '***' ---"
+          echo ""
+          echo "Meme en concatenant: Token=$MON_TOKEN et Cle=$MA_CLE_API"
+          echo ""
+          echo "Le masquage protege contre la fuite accidentelle de secrets dans les logs."
+
+      # Resume pour ce job
+      - name: "Generer le resume du masquage"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Demo du Masquage de Valeurs Sensibles
+
+          La commande `::add-mask::` permet de masquer des valeurs dans les logs.
+
+          ## Comment ca marche
+
+          ```yaml
+          # Masquer une valeur
+          echo "::add-mask::ma-valeur-secrete"
+
+          # Desormais, toute occurrence de "ma-valeur-secrete" dans les logs
+          # sera remplacee par "***"
+          echo "Mon secret est: ma-valeur-secrete"
+          # Affiche: Mon secret est: ***
+          ```
+
+          ## Cas d'utilisation
+
+          - Tokens d'authentification generes dynamiquement
+          - Mots de passe extraits de fichiers de configuration
+          - Cles API obtenues via des appels d'API
+          - Toute valeur sensible qui n'est pas dans GitHub Secrets
+
+          > **Note**: Les secrets definis dans les parametres du repository
+          > sont automatiquement masques. `::add-mask::` est utile pour
+          > les valeurs generees pendant l'execution du workflow.
+          EOF

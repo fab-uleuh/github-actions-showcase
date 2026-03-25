@@ -1,0 +1,270 @@
+# =============================================================================
+# WORKFLOW: Demonstration des Entrees Interactives (workflow_dispatch)
+# =============================================================================
+#
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Un bouton "Run workflow" dans l'onglet Actions
+#   - Un formulaire avec TOUS les types d'entrees possibles:
+#     * Champ texte (string)
+#     * Case a cocher (boolean)
+#     * Menu deroulant (choice)
+#     * Champ numerique (number) -- utilise le type string avec validation
+#     * Selecteur d'environnement (environment)
+#   - Les valeurs choisies sont visibles dans le resume du workflow
+#
+# BUT PEDAGOGIQUE:
+#   Montrer tous les types d'inputs disponibles dans workflow_dispatch
+#   et comment les utiliser dans les jobs avec des conditions
+# =============================================================================
+
+name: "Workflow Interactif"
+
+# -----------------------------------------------
+# DECLENCHEUR AVEC ENTREES
+# -----------------------------------------------
+# CE QUE VOUS VERREZ DANS L'UI:
+#   - Un formulaire complet apparait quand vous cliquez sur "Run workflow"
+#   - Chaque input a un label, une description et une valeur par defaut
+#   - Les champs "choice" affichent un menu deroulant
+#   - Le champ "environment" affiche les environnements configures
+on:
+  workflow_dispatch:
+    inputs:
+      # -----------------------------------------------
+      # TYPE STRING: Champ texte libre
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un champ de saisie texte simple
+      #   - La valeur par defaut est pre-remplie
+      deploy-message:
+        description: "Message a afficher lors du deploiement"
+        required: true
+        type: string
+        default: "Deploiement de routine"
+
+      # -----------------------------------------------
+      # TYPE BOOLEAN: Case a cocher
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Une case a cocher (cochee par defaut ici)
+      run-tests:
+        description: "Executer les tests avant le deploiement?"
+        required: true
+        type: boolean
+        default: true
+
+      # -----------------------------------------------
+      # TYPE CHOICE: Menu deroulant
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un menu deroulant avec les options definies
+      #   - L'utilisateur DOIT choisir parmi les options
+      log-level:
+        description: "Niveau de log souhaite"
+        required: true
+        type: choice
+        options:
+          - debug
+          - info
+          - warning
+          - error
+        default: info
+
+      # -----------------------------------------------
+      # TYPE NUMBER: Champ numerique
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un champ texte qui attend un nombre
+      #   - GitHub ne valide pas nativement que c'est un nombre
+      #     (la validation se fait dans le job)
+      max-retries:
+        description: "Nombre maximum de tentatives (1-10)"
+        required: true
+        type: number
+        default: 3
+
+      # -----------------------------------------------
+      # TYPE ENVIRONMENT: Selecteur d'environnement
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un menu deroulant avec les environnements configures dans le repo
+      #   - Si aucun environnement n'est configure, le menu sera vide
+      #   - Pour voir cette fonctionnalite, creez des environnements dans
+      #     Settings > Environments (staging, production)
+      target-environment:
+        description: "Environnement cible pour le deploiement"
+        required: true
+        type: environment
+
+# Permissions minimales
+permissions:
+  contents: read
+
+jobs:
+  # -------------------------------------------
+  # JOB 1: VALIDATION DES ENTREES
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job valide les entrees fournies par l'utilisateur
+  #   - Si une entree est invalide, le job echoue avec un message clair
+  validate-inputs:
+    name: "Valider les entrees"
+    runs-on: ubuntu-latest
+
+    # Exporter des variables pour les jobs suivants
+    outputs:
+      is-valid: ${{ steps.validate.outputs.valid }}
+
+    steps:
+      # -----------------------------------------------
+      # VALIDATION DES ENTREES
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Les entrees invalides generent des annotations d'erreur
+      #   - Le job echoue proprement avec un message explicatif
+      - name: "Valider les parametres"
+        id: validate
+        run: |
+          echo "::group::Parametres recus"
+          echo "Message: ${{ inputs.deploy-message }}"
+          echo "Executer tests: ${{ inputs.run-tests }}"
+          echo "Niveau de log: ${{ inputs.log-level }}"
+          echo "Tentatives max: ${{ inputs.max-retries }}"
+          echo "Environnement: ${{ inputs.target-environment }}"
+          echo "::endgroup::"
+
+          # Valider le nombre de tentatives
+          RETRIES=${{ inputs.max-retries }}
+          if [ "$RETRIES" -lt 1 ] || [ "$RETRIES" -gt 10 ]; then
+            echo "::error::Le nombre de tentatives doit etre entre 1 et 10 (recu: $RETRIES)"
+            echo "valid=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+          echo "valid=true" >> $GITHUB_OUTPUT
+          echo "Toutes les entrees sont valides!"
+
+  # -------------------------------------------
+  # JOB 2: TESTS CONDITIONNELS
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job apparait UNIQUEMENT si "run-tests" est coche
+  #   - Si la case est decochee, le job est "skipped" (icone grise)
+  #   - Le statut "skipped" est clairement visible dans le graphe
+  run-tests:
+    name: "Executer les tests"
+    runs-on: ubuntu-latest
+    needs: validate-inputs
+    # Condition: executer seulement si la case "run-tests" est cochee
+    if: inputs.run-tests == true
+
+    steps:
+      - name: "Checkout du code"
+        uses: actions/checkout@v4
+
+      - name: "Configurer Node.js"
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: "Installer les dependances"
+        run: npm install
+
+      # Executer les tests avec le niveau de log specifie
+      - name: "Executer les tests (niveau: ${{ inputs.log-level }})"
+        run: |
+          echo "::group::Configuration des tests"
+          echo "Niveau de log: ${{ inputs.log-level }}"
+          echo "Tentatives max en cas d'echec: ${{ inputs.max-retries }}"
+          echo "::endgroup::"
+
+          # Simuler differents niveaux de log
+          if [ "${{ inputs.log-level }}" = "debug" ]; then
+            echo "[DEBUG] Chargement de la configuration des tests..."
+            echo "[DEBUG] Initialisation du framework Jest..."
+            echo "[DEBUG] Decouverte des fichiers de test..."
+          fi
+
+          npm run test
+
+  # -------------------------------------------
+  # JOB 3: DEPLOIEMENT CONDITIONNEL
+  # -------------------------------------------
+  # CE QUE VOUS VERREZ DANS L'UI:
+  #   - Ce job utilise l'environnement specifie par l'utilisateur
+  #   - Le nom de l'environnement apparait comme un badge sur le job
+  #   - Si l'environnement a des regles de protection, une approbation
+  #     sera demandee avant l'execution
+  deploy:
+    name: "Deployer (${{ inputs.target-environment }})"
+    runs-on: ubuntu-latest
+    needs: [validate-inputs, run-tests]
+    # S'execute si la validation a reussi ET que les tests ont reussi ou ont ete ignores
+    if: |
+      always() &&
+      needs.validate-inputs.result == 'success' &&
+      (needs.run-tests.result == 'success' || needs.run-tests.result == 'skipped')
+    # Utiliser l'environnement choisi par l'utilisateur
+    environment:
+      name: ${{ inputs.target-environment }}
+      url: "https://${{ inputs.target-environment }}.example.com"
+
+    steps:
+      # Simulation du deploiement
+      - name: "Deployer vers ${{ inputs.target-environment }}"
+        run: |
+          echo "::group::Configuration du deploiement"
+          echo "Environnement: ${{ inputs.target-environment }}"
+          echo "Message: ${{ inputs.deploy-message }}"
+          echo "Niveau de log: ${{ inputs.log-level }}"
+          echo "Tentatives max: ${{ inputs.max-retries }}"
+          echo "::endgroup::"
+
+          # Simuler le deploiement avec le nombre de tentatives specifie
+          for i in $(seq 1 1); do
+            echo "Tentative $i/${{ inputs.max-retries }}..."
+            echo "Deploiement en cours..."
+            sleep 2
+            echo "Deploiement reussi!"
+            break
+          done
+
+      # -----------------------------------------------
+      # RESUME ENRICHI DES ENTREES
+      # -----------------------------------------------
+      # CE QUE VOUS VERREZ DANS L'UI:
+      #   - Un resume complet de toutes les entrees et du resultat
+      #   - Parfait pour garder un historique des deploiements manuels
+      - name: "Generer le resume du deploiement"
+        run: |
+          cat >> $GITHUB_STEP_SUMMARY << 'EOF'
+          # Deploiement Interactif
+
+          ## Parametres choisis par l'utilisateur
+
+          | Parametre | Type | Valeur |
+          |-----------|------|--------|
+          | Message | `string` | ${{ inputs.deploy-message }} |
+          | Executer tests | `boolean` | ${{ inputs.run-tests }} |
+          | Niveau de log | `choice` | ${{ inputs.log-level }} |
+          | Tentatives max | `number` | ${{ inputs.max-retries }} |
+          | Environnement | `environment` | ${{ inputs.target-environment }} |
+
+          ## Resultat
+
+          | Etape | Statut |
+          |-------|--------|
+          | Validation | ✅ Reussi |
+          | Tests | ${{ inputs.run-tests == true && '✅ Executes' || '⏭️ Ignores' }} |
+          | Deploiement | ✅ Reussi |
+
+          ## Informations complementaires
+
+          - **Declenche par**: @${{ github.actor }}
+          - **Date**: ${{ github.event.head_commit.timestamp || 'Declenchement manuel' }}
+          - **Run ID**: `${{ github.run_id }}`
+
+          > Ce workflow demontre les 5 types d'inputs de `workflow_dispatch`:
+          > `string`, `boolean`, `choice`, `number`, et `environment`.
+          EOF
